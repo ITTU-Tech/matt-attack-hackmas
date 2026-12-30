@@ -7,19 +7,20 @@ out, size, samples, count = sys.argv[sys.argv.index('--') + 1:][:4]
 moods = sys.argv[sys.argv.index('--') + 5:] or ['calm', 'worried', 'panic']
 size, samples, count = int(size), int(samples), int(count)
 here = os.path.dirname(os.path.abspath(__file__))
-W, H, CZ = 1.25, 0.90, 1.42
-img = bpy.data.images.load(os.path.join(here, 'mask.png'))
-iw, ih = img.size
-mask = np.array(img.pixels[:]).reshape(ih, iw, -1)[:, :, 0]
+C = dict(W=1.05, H=.90, r=.36, cz=1.12, thick=.13, eye=(.365, .355, -.08), pup=.27, mouth=-.53, cheek=(.77, -.43), limbs=.5)
 
-def bend(mood, x, z, d):
-    x, z, d = (np.asarray(a, float) for a in (x, z, d))
-    X, Z, top = np.abs(x) / W, z / H, np.clip(z / H, 0, 1)
-    if mood == 'calm':
-        return np.stack([x * 1.02, d + .10 * Z**2 + .05 * X**2 + .06 * z, CZ + z * .97 - .07 * X**2], -1)
-    if mood == 'worried':
-        return np.stack([x * .97, d + .16 * z - .34 * X**3 * (.3 + top), CZ + z - .10 * X**2 * top], -1)
-    return np.stack([x * (.94 + .06 * top), d - .10 * z + .16 * X**2, CZ + .08 + z * 1.1 + .24 * X**3 * top], -1)
+def surf(mood, x, z):
+    W, H = C['W'], C['H']; X, Z, top = np.abs(x) / W, z / H, np.clip(z / H, 0, 1)
+    puff = -.16 * np.clip(1 - X**2, 0, 1) * np.clip(1 - Z**2, 0, 1)
+    if mood == 'calm': return np.stack([x * (1 - .05 * Z), puff + .10 * z, C['cz'] + z - .05 * X**2], -1)
+    if mood == 'worried':   # shrinks, corners droop forward
+        return np.stack([x * (1 - .04 * Z), puff + .17 * z - .26 * X**3 * top, C['cz'] - .05 + z * .95 - .15 * X**3 * top - .03 * X**2], -1)
+    return np.stack([x * (.96 + .04 * Z), puff - .06 * z + .12 * X**2 * top, C['cz'] + .06 + z * 1.05 + .24 * X**3 * top], -1)
+
+def bend(n, x, z, d):
+    x, z, d = np.broadcast_arrays(*(np.asarray(q, float) for q in (x, z, d))); e = 1e-3; p = surf(n, x, z)
+    nr = np.cross(surf(n, x + e, z) - surf(n, x - e, z), surf(n, x, z + e) - surf(n, x, z - e)); nr = nr / np.maximum(np.linalg.norm(nr, axis=-1, keepdims=True), 1e-12)
+    return p - nr * d[..., None]
 
 def mat(name, color, rough=.5, attr=False, **kw):
     m = bpy.data.materials.new(name); m.use_nodes = True
@@ -49,97 +50,83 @@ def tube(pts, r, m):
     for q in (pts[0], pts[-1]): ball(q, (r, r, r), m)
     return o
 
-def rounded(x, z, w, h, r=.16):
+def rounded(x, z, w, h, r):
     dx, dz = np.clip(np.abs(x) - (w - r), 0, None), np.clip(np.abs(z) - (h - r), 0, None)
     both = (dx > 0) & (dz > 0)
     k = np.where(both, np.maximum(dx, dz) / np.maximum(np.hypot(dx, dz), 1e-9), 1)
     return np.where(both, np.sign(x) * (w - r + dx * k), x), np.where(both, np.sign(z) * (h - r + dz * k), z)
 
-def build(mood):
-    rng = np.random.default_rng(7)
+def build(n):
+    c = C; W, H, r0 = c['W'], c['H'], c['r']; rng = np.random.default_rng(7)
+    img = bpy.data.images.load(os.path.join(here, 'mask-matt.png'), check_existing=True); iw, ih = img.size
+    mask = np.array(img.pixels[:]).reshape(ih, iw, -1)[:, :, 0]
     rubber = mat('rubber', (.035, .028, .024), .5); red = mat('mitten', (.62, .025, .018), .45)
-    white, black = mat('eye', (.92, .90, .85), .12, Coat_Weight=1.0), mat('pupil', (.004, .004, .005), .08)
-    coir = mat('coir', (.5, .3, .1), .85, attr=True)
-    dark = mat('brow', (.045, .022, .010), .8)
-    water = mat('sweat', (.16, .55, .95), .04, Coat_Weight=1.0, Transmission_Weight=.35)
-    # rubber backing
-    nx, nz = 72, 52
-    gx, gz = np.meshgrid(np.linspace(-W - .05, W + .05, nx), np.linspace(-H - .05, H + .05, nz))
-    gx, gz = rounded(gx.ravel(), gz.ravel(), W + .05, H + .05, .2)
-    v = np.concatenate([bend(mood, gx, gz, 0 * gx), bend(mood, gx, gz, 0 * gx + .10)])
-    n = nx * nz; f = []
+    white, black = mat('eye', (.95, .93, .89), .08, Coat_Weight=1.0), mat('pupil', (.004, .003, .003), .05, Coat_Weight=1.0)
+    iris = mat('iris', (.16, .055, .015), .12, Coat_Weight=1.0); glint = mat('glint', (1, 1, 1), .2, Emission_Strength=1.6, Emission_Color=(1, 1, 1, 1))
+    coir = mat('coir', (.5, .3, .1), .85, attr=True); ink_m = mat('ink', (.02, .010, .006), .35)
+    nx, nz = 110, 90; b = .045
+    gx, gz = np.meshgrid(np.linspace(-W - b, W + b, nx), np.linspace(-H - b, H + b, nz)); gx, gz = rounded(gx.ravel(), gz.ravel(), W + b, H + b, r0 + b)
+    v = np.concatenate([bend(n, gx, gz, 0 * gx), bend(n, gx, gz, 0 * gx + c['thick'])]); m = nx * nz; f = []
     for j in range(nz - 1):
         for i in range(nx - 1):
-            a = j * nx + i; f += [(a, a + 1, a + nx + 1, a + nx), (n + a, n + a + nx, n + a + nx + 1, n + a + 1)]
+            a = j * nx + i; f += [(a, a + 1, a + nx + 1, a + nx), (m + a, m + a + nx, m + a + nx + 1, m + a + 1)]
     edge = [*range(nx), *[j * nx + nx - 1 for j in range(1, nz)], *[(nz - 1) * nx + i for i in range(nx - 2, -1, -1)], *[j * nx for j in range(nz - 2, 0, -1)]]
-    f += [(a, n + a, n + b, b) for a, b in zip(edge, edge[1:] + edge[:1])]
-    mesh('backing', v.tolist(), f, rubber)
-    # bristles: one thin three-sided spike each
-    x, z = rounded(rng.uniform(-W, W, count), rng.uniform(-H, H, count), W, H)
-    tx, tz = x + rng.normal(0, .013, count), z + rng.normal(0, .013, count)
-    L, th, r = rng.uniform(.10, .165, count), rng.uniform(0, 6.283, count), rng.uniform(.0045, .008, count)
-    vs = np.empty((count, 4, 3))
-    for k in range(3): vs[:, k] = bend(mood, x + r * np.cos(th + k * 2.094), z + r * np.sin(th + k * 2.094), 0 * x + .005)
-    vs[:, 3] = bend(mood, tx, tz, -L)
-    b = np.arange(count)[:, None] * 4
-    faces = np.concatenate([b + [0, 1, 3], b + [1, 2, 3], b + [2, 0, 3]]).astype(np.int32)
+    f += [(a, m + a, m + q, q) for a, q in zip(edge, edge[1:] + edge[:1])]; mesh('backing', v.tolist(), f, rubber)
+    x, z = rounded(rng.uniform(-W, W, count), rng.uniform(-H, H, count), W, H, r0)
+    tx, tz = x + rng.normal(0, .014, count), z + rng.normal(0, .014, count)
+    L, th, r = rng.uniform(.10, .155, count), rng.uniform(0, 6.283, count), rng.uniform(.0045, .0075, count); vs = np.empty((count, 4, 3))
+    for k in range(3): vs[:, k] = bend(n, x + r * np.cos(th + k * 2.094), z + r * np.sin(th + k * 2.094), 0 * x + .005)
+    vs[:, 3] = bend(n, tx, tz, -L)
+    q = np.arange(count)[:, None] * 4; faces = np.concatenate([q + [0, 1, 3], q + [1, 2, 3], q + [2, 0, 3]]).astype(np.int32)
     me = bpy.data.meshes.new('coir'); me.vertices.add(count * 4); me.vertices.foreach_set('co', vs.ravel())
-    me.loops.add(faces.size); me.loops.foreach_set('vertex_index', faces.ravel())
-    me.polygons.add(len(faces)); me.polygons.foreach_set('loop_start', np.arange(len(faces), dtype=np.int32) * 3)
-    me.update(calc_edges=True); me.validate(); me.materials.append(coir)
+    me.loops.add(faces.size); me.loops.foreach_set('vertex_index', faces.ravel()); me.polygons.add(len(faces)); me.polygons.foreach_set('loop_start', np.arange(len(faces), dtype=np.int32) * 3)
+    me.update(calc_edges=True); me.materials.append(coir)
     px = np.clip(((x + W) / (2 * W) * iw).astype(int), 0, iw - 1); pz = np.clip(((z + H) / (2 * H) * ih).astype(int), 0, ih - 1)
-    ink = mask[pz, px][:, None] > .5
-    c = np.where(ink, [.022, .010, .005], [.74, .43, .15]) * rng.uniform(.62, 1.4, (count, 1))
-    col = np.ones((count, 4, 4)); col[:, :, :3] = c[:, None, :]; col[:, :3, :3] *= .45
-    a = me.color_attributes.new('tint', 'FLOAT_COLOR', 'POINT'); a.data.foreach_set('color', col.ravel())
-    bpy.context.collection.objects.link(bpy.data.objects.new('coir', me))
-    P = lambda x, z, d: Vector(bend(mood, x, z, d).tolist())
-    # face
-    big = {'calm': 1.0, 'worried': 1.08, 'panic': 1.22}[mood]
-    look = {'calm': (.0, -.02), 'worried': (.13, .05), 'panic': (0, 0)}[mood]
-    pup = {'calm': .155, 'worried': .115, 'panic': .062}[mood]
+    base = np.where(mask[pz, px][:, None] > .5, [.022, .010, .005], [.78, .47, .18])
+    cx, cy = c['cheek']; blush = np.exp(-(((np.abs(x) - cx) / .15)**2 + ((z - cy) / .10)**2)**1.5)[:, None]   # cheeks are dyed into the coir
+    col3 = (base * (1 - blush) + np.array([.85, .13, .09]) * blush) * rng.uniform(.66, 1.35, (count, 1))
+    col = np.ones((count, 4, 4)); col[:, :, :3] = col3[:, None, :]; col[:, :3, :3] *= .5
+    a = me.color_attributes.new('tint', 'FLOAT_COLOR', 'POINT'); a.data.foreach_set('color', col.ravel()); bpy.context.collection.objects.link(bpy.data.objects.new('coir', me))
+    P = lambda x, z, d: Vector(bend(n, x, z, d).tolist())
+    R, sx, ez = c['eye']; pu = {'calm': c['pup'], 'worried': .205, 'panic': .10}[n]; lx, lz = {'calm': (0, .01), 'worried': (.085, .05), 'panic': (0, .01)}[n]
+    if n == 'panic': R *= 1.07; sx += .03
+    water = mat('sweat', (.16, .55, .95), .04, Coat_Weight=1.0, Transmission_Weight=.35)
     for s in (-1, 1):
-        k = big * (1.1 if mood == 'panic' and s > 0 else 1)
-        ex, ez = .37 * s * (1.1 if mood == 'panic' else 1), .33
-        e = P(ex, ez, -.17); ball(e, (.33 * k, .20 * k, .36 * k), white)
-        o = Vector((look[0] - .05 * s * (mood == 'calm'), 0, look[1]))
-        y = -.20 * k * math.sqrt(max(.05, 1 - (o.x / (.33 * k))**2 - (o.z / (.36 * k))**2))
-        ball(e + o + Vector((0, y + .012, 0)), (pup, .035, pup * 1.12), black)
-        ball(e + o + Vector((-.05, y - .024, .055)) if mood != 'panic' else e + o + Vector((-.02, y - .024, .022)), (pup * .27, .012, pup * .27), white)
-        bz = {'calm': .47, 'worried': .50, 'panic': .62}[mood] * 1.0
-        tilt = {'calm': -.02, 'worried': .13, 'panic': .15}[mood]
-        base = e + Vector((0, -.12, bz))
-        tube([base + Vector((-.24 * s, 0, tilt)), base + Vector((0, -.02, .05)), base + Vector((.24 * s, .02, -tilt))], .052, dark)
-    if mood == 'calm':
-        tube([P(-.24, -.17, -.21), P(0, -.27, -.23), P(.24, -.17, -.21)], .034, black)
-    elif mood == 'worried':
-        tube([P(-.30 + .12 * i, -.20 + (.045 if i % 2 else -.045), -.22) for i in range(6)], .036, black)
+        e = P(sx * s, ez, -.13); ball(e, (R, R * .62, R * 1.06), white); D = R * .62
+        off = Vector((-.035 * s * (n == 'calm') + lx, 0, lz)); y = lambda dx, dz, g=0: -D * math.sqrt(max(.03, 1 - (dx / R)**2 - (dz / (R * 1.06))**2)) - g
+        def disc(dx, dz, rad, m, g):   # a disc that hugs the eyeball
+            vv, ff, K, M = [], [], 8, 48
+            for i in range(K + 1):
+                for j in range(M):
+                    t = rad * i / K; X = dx + t * math.cos(j * 2 * math.pi / M); Z = dz + 1.08 * t * math.sin(j * 2 * math.pi / M); vv.append(tuple(e + Vector((X, y(X, Z, g), Z))))
+            for i in range(K):
+                for j in range(M): ff.append((i * M + j, i * M + (j + 1) % M, (i + 1) * M + (j + 1) % M, (i + 1) * M + j))
+            mesh('disc', vv, ff, m)
+        disc(off.x, lz, pu, iris, .004); disc(off.x, lz + .01, pu * .80, black, .008)
+        disc(off.x - pu * .30, lz + pu * .38, pu * .27, glint, .012); disc(off.x + pu * .34, lz - pu * .36, pu * .13, glint, .012)
+        inner, outer, lift = {'calm': (.03, -.01, .075), 'worried': (.085, -.05, .07), 'panic': (.10, -.05, .10)}[n]
+        o = e + Vector((0, -.07, R * 1.06 + lift)); w = .09 if n == 'calm' else .115
+        tube([o + Vector((-w * s, 0, inner)), o + Vector((0, -.01, (inner + outer) / 2 + .022)), o + Vector((w * s, .01, outer))], .028, ink_m)
+    mz, w = c['mouth'], .115
+    if n == 'calm': tube([P(-w, mz + .02, -.19), P(0, mz - .045, -.19), P(w, mz + .02, -.19)], .023, ink_m)
+    elif n == 'worried': tube([P(-.15 + .06 * i, mz + (.022 if i % 2 else -.022), -.19) for i in range(6)], .023, ink_m)
     else:
-        mouth = P(0, -.24, -.16); throat = mat('mouth', (.16, .008, .01), .4); tongue = mat('tongue', (.75, .10, .10), .3)
-        ball(mouth, (.36, .07, .25), black); ball(mouth + Vector((0, -.03, 0)), (.315, .06, .205), throat)
-        ball(mouth + Vector((0, -.065, -.11)), (.19, .045, .085), tongue)
-        ball(mouth + Vector((0, -.07, .135)), (.21, .035, .05), white)
-    # limbs
+        q = P(0, mz - .03, -.15); ball(q, (.185, .06, .165), ink_m); ball(q + Vector((0, -.025, 0)), (.155, .05, .135), mat('throat', (.16, .008, .01), .4))
+        ball(q + Vector((0, -.055, -.07)), (.095, .035, .055), mat('tongue', (.80, .13, .13), .3))
     for s in (-1, 1):
-        a = P(1.24 * s, -.05, .05)
-        if mood == 'calm': pts = [a, a + Vector((.30 * s, -.05, -.22)), a + Vector((.24 * s, -.14, -.58))]
-        elif mood == 'worried': pts = [a, a + Vector((.34 * s, -.22, -.12)), P(.93 * s, .02, -.42)]
-        else: pts = [a, a + Vector((.46 * s, -.10, .18)), a + Vector((.42 * s, -.16, .98 if s > 0 else .88))]
-        tube(pts, .062, rubber); h = pts[-1]
-        ball(h, (.165, .13, .18), red); ball(h + Vector((-.12 * s, -.05, .06)), (.06, .06, .105), red, (0, -.6 * s, 0))
-        if mood == 'panic':
-            for q in (-.09, 0, .09): ball(h + Vector((q, 0, .17 - abs(q) * .4)), (.048, .048, .115), red, (0, q * 4, 0))
-        l = P(.55 * s, -H, .05); foot = Vector(((.60 if mood != 'worried' else .42) * s, -.05, .07))
-        tube([l + Vector((0, 0, .05)), (l + foot) / 2 + Vector((.05 * s * (mood != 'worried'), 0, 0)), foot], .07, rubber)
-        ball(foot + Vector((.03 * s, -.13, .0)), (.20, .31, .12), red)
-    # sweat
-    drops = {'calm': [], 'worried': [(1.02, .62, -.30, .10, 0), (-1.0, .30, -.30, .075, 0)],
-             'panic': [(1.32, 1.18, -.2, .12, -.7), (-1.30, 1.22, -.2, .11, .7), (.82, 1.42, -.2, .09, -.35), (-.78, 1.46, -.2, .10, .35), (1.05, .45, -.3, .10, 0)]}[mood]
-    for dx, dz, dd, r, ro in drops:
-        o = ball(P(0, 0, dd) + Vector((dx, 0, dz)), (1, 1, 1), water, (0, -ro, 0))
+        a = P((W - .02) * s, -.18, .06); mid = None
+        if n == 'calm': h = a + Vector((.17 * s, -.10, -.12))
+        elif n == 'worried': h = P(.47 * s, -.50, -.30); mid = a + Vector((.13 * s, -.30, -.16))
+        else: h = a + Vector((.27 * s, -.10, .60 if s > 0 else .52)); mid = a + Vector((.25 * s, -.05, .12))
+        tube([a, mid or (a + h) / 2 + Vector((.05 * s, 0, .03)), h], .062, rubber)
+        ball(h, (.135, .115, .145), red); up = n != 'calm'
+        ball(h + Vector((-.10 * s, -.04, .07 if not up else .05)), (.05, .05, .08), red, (0, -.7 * s, 0))
+        l = P(.42 * s, -H + .03, .06); foot = Vector((l.x + (.03 if n != 'worried' else -.06) * s, l.y - .03, .10)); tube([l, foot], .075, rubber); ball(foot + Vector((.02 * s, -.10, 0)), (.18, .25, .12), red)
+    for dx, dz, rr, ro in {'calm': [], 'worried': [(.93, .62, .085, 0), (-.93, .30, .065, 0)], 'panic': [(1.04, 1.14, .10, -.6), (-1.04, 1.16, .095, .6), (.55, 1.27, .08, -.3), (-.52, 1.29, .085, .3)]}[n]:
+        o = ball(P(0, 0, -.28) + Vector((dx, 0, dz)), (1, 1, 1), water, (0, -ro, 0))
         for vert in o.data.vertices:
-            t = max(0, vert.co.z); vert.co.x *= (1 - t)**.6 if t < 1 else 0; vert.co.y *= (1 - t)**.6 if t < 1 else 0; vert.co.z = vert.co.z + t * .9
-        o.scale = (r, r, r)
+            t = min(1, max(0, vert.co.z)); vert.co.x *= (1 - t)**.6; vert.co.y *= (1 - t)**.6; vert.co.z += t * .9
+        o.scale = (rr, rr, rr)
 
 def area(loc, power, sz, color, target=(0, 0, 1.4)):
     l = bpy.data.lights.new('a', 'AREA'); l.energy = power; l.size = sz; l.color = color
@@ -149,8 +136,8 @@ for mood in moods:
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete()
     build(mood)
     area((-3.2, -4.2, 5.0), 420, 2.2, (1, .93, .82)); area((4.2, -3.6, 2.2), 120, 3.0, (.80, .88, 1)); area((2.4, 3.6, 4.2), 520, 1.6, (1, .80, .55)); area((-3, 3, 2.5), 260, 1.6, (.7, .82, 1))
-    cd = bpy.data.cameras.new('c'); cd.lens = 78; cam = bpy.data.objects.new('c', cd); cam.location = (-1.9, -8.6, 2.35)
-    cam.rotation_euler = (Vector((0, 0, 1.50)) - cam.location).to_track_quat('-Z', 'Y').to_euler(); bpy.context.collection.objects.link(cam)
+    cd = bpy.data.cameras.new('c'); cd.lens = 94; cam = bpy.data.objects.new('c', cd); cam.location = (-1.9, -8.6, 2.35)
+    cam.rotation_euler = (Vector((0, 0, 1.22)) - cam.location).to_track_quat('-Z', 'Y').to_euler(); bpy.context.collection.objects.link(cam)
     s = bpy.context.scene; s.camera = cam; s.render.engine = 'CYCLES'; s.cycles.samples = samples; s.cycles.use_denoising = True
     pr = bpy.context.preferences.addons['cycles'].preferences
     for t in ('OPTIX', 'CUDA'):
