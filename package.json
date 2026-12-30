@@ -1,0 +1,10 @@
+{
+  "name": "matt-attack",
+  "version": "0.1.0",
+  "description": "A nervous doormat that checks your home before you leave. Built for Fly.io Hack-mas 2026.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.js", "test": "node --test" }
+}

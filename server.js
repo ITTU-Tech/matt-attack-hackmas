@@ -1,0 +1,140 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ITEMS, newTrip, applySightings, verdict, finishTrip, answer } from './lib/rules.js';
+import { createStore } from './lib/store.js';
+import { pickVision } from './lib/vision.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
+const UUID = /^[a-f0-9-]{36}$/;
+const MAX_JPEG = 600_000;
+
+class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+
+async function body(req, limit) {
+  const parts = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new HttpError(413, 'That picture is too large.');
+    parts.push(c);
+  }
+  return Buffer.concat(parts);
+}
+
+export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxDaily = 2000 }) {
+  const busy = new Set();
+  let day = '';
+  let used = 0;
+  const spend = () => {
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (today !== day) { day = today; used = 0; }
+    if (used >= maxDaily) throw new HttpError(429, 'Matt has looked at enough homes for today. Try again tomorrow.');
+    used += 1;
+  };
+
+  async function api(req, res, url) {
+    let home = /(?:^|;\s*)home=([a-f0-9-]{36})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
+    const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' };
+    const send = (status, data) => { res.writeHead(status, headers); res.end(JSON.stringify(data)); };
+    if (req.method !== 'GET' && req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) throw new HttpError(403, 'Wrong site.');
+    if (!home) {
+      home = randomUUID();
+      const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+      headers['set-cookie'] = `home=${home}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure}`;
+    }
+    const [, , what, id, action, file] = url.pathname.split('/');
+    const route = `${req.method} ${what ?? ''}${id ? '/:id' : ''}${action ? '/' + action : ''}`;
+
+    if (route === 'GET items') return send(200, ITEMS);
+    if (route === 'GET latest') return send(200, { trip: await store.latest(home) });
+    if (route === 'GET ask') return send(200, await (async () => {
+      const trip = await store.latest(home);
+      return { ...answer(trip, (url.searchParams.get('q') ?? '').slice(0, 300)), trip: trip?.id ?? null };
+    })());
+    if (route === 'DELETE home') { await store.forget(home); return send(200, { ok: true }); }
+    if (route === 'POST trips') {
+      const trip = newTrip(randomUUID(), now());
+      await store.save(home, trip);
+      return send(201, { trip });
+    }
+    if (what === 'trips' && id && !UUID.test(id)) throw new HttpError(404, 'No such trip.');
+    if (route === 'GET trips/:id/photo') {
+      const jpeg = await store.photo(home, id, file ?? '');
+      if (!jpeg) throw new HttpError(404, 'No such photo.');
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+      return res.end(jpeg);
+    }
+    if (route === 'POST trips/:id/frame' || route === 'POST trips/:id/finish') {
+      if (busy.has(id)) throw new HttpError(409, 'Matt is still looking at the last frame.');
+      busy.add(id);
+      try {
+        const trip = await store.load(home, id);
+        if (!trip) throw new HttpError(404, 'No such trip.');
+        if (trip.finishedAt) throw new HttpError(409, 'This check is already finished.');
+        if (action === 'finish') {
+          const v = verdict(trip);
+          if (v.go) { finishTrip(trip, now()); await store.save(home, trip); }
+          return send(200, { trip, verdict: v });
+        }
+        const jpeg = await body(req, MAX_JPEG);
+        if (jpeg.length < 100 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new HttpError(415, 'That is not a JPEG picture.');
+        if (trip.frames >= maxFrames) throw new HttpError(429, 'This check is too long. Start a new one.');
+        spend();
+        const at = now();
+        let sightings;
+        try { sightings = await vision(jpeg); } catch (e) {
+          console.error('vision failed:', e.message);
+          throw new HttpError(502, 'Matt could not see that one. Hold still and keep going.');
+        }
+        trip.frames += 1;
+        const name = (k) => `${k}-${trip.frames}.jpg`;
+        const events = sightings.flatMap((s) => applySightings(trip, [s], { now: at, photo: name(s.item) }));
+        for (const s of sightings) if (trip.items[s.item].photo === name(s.item)) await store.savePhoto(home, id, name(s.item), jpeg);
+        await store.save(home, trip);
+        return send(200, { trip, events, sightings, verdict: verdict(trip), ms: now() - at });
+      } finally { busy.delete(id); }
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
+  async function page(req, res, url) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Not allowed.');
+    const root = path.join(here, 'public');
+    const full = path.normalize(path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
+    if (!full.startsWith(root + path.sep)) throw new HttpError(404, 'Not found.');
+    let data;
+    try { data = await readFile(full); } catch { throw new HttpError(404, 'Not found.'); }
+    res.writeHead(200, {
+      'content-type': TYPES[path.extname(full)] ?? 'application/octet-stream',
+      'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'permissions-policy': 'camera=(self), microphone=()',
+      'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
+    });
+    res.end(data);
+  }
+
+  return http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://x');
+      await (url.pathname.startsWith('/api/') ? api : page)(req, res, url);
+    } catch (e) {
+      const status = e.status ?? 500;
+      if (status === 500) console.error(e);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(status, { 'content-type': 'application/json', ...(status === 413 ? { connection: 'close' } : {}) });
+      res.end(JSON.stringify({ error: status === 500 ? 'Something broke. Try again.' : e.message }));
+    }
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const port = Number(process.env.PORT || 8080);
+  createApp({ vision: pickVision(), store: createStore(process.env.MATT_DATA || path.join(here, 'data')) })
+    .listen(port, () => console.log(`Matt is worrying at http://localhost:${port}`));
+}

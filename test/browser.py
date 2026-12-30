@@ -1,0 +1,64 @@
+"""Drives the real page with a fake camera and a scripted AI. Run: python test/browser.py"""
+import os, subprocess, tempfile, pathlib
+from playwright.sync_api import sync_playwright
+root = pathlib.Path(__file__).resolve().parent.parent
+shots = root / "tmp"; shots.mkdir(exist_ok=True)
+vid = shots / "fake.mjpeg"; mp4 = shots / "fake.webm"
+# Made once and reused. -nostdin: ffmpeg must not wait on the terminal.
+def clip(path, *codec):
+    if not path.exists():
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x480:r=10:d=6", *codec, str(path)], check=True, timeout=40)
+clip(vid, "-q:v", "4")
+clip(mp4, "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-threads", "4", "-g", "5", "-b:v", "1M")
+js = """
+import { createApp } from './server.js'; import { createStore } from './lib/store.js';
+const s=(item,state)=>[{item,state,note:'test'}];
+const full=[s('stove','safe'),s('stove','safe'),s('iron','unsafe'),s('iron','safe'),s('iron','safe'),s('door','safe'),s('door','safe')];
+const late=[s('window','safe'),s('window','safe')];
+let q=[...full], windowOk=false; 
+const app=createApp({store:createStore(process.argv[1]),vision:async()=>{await new Promise(r=>setTimeout(r,250));
+ if(q.length) return q.shift(); if(windowOk&&late.length) return late.shift(); return [];}});
+process.stdin.on('data',()=>{windowOk=true});
+app.listen(8123,'127.0.0.1',()=>console.log('up'));
+"""
+srv = subprocess.Popen(["node", "--input-type=module", "-e", js, tempfile.mkdtemp()], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+fails = []
+def check(name, ok):
+    print("ok  " if ok else "FAIL", name)
+    if not ok: fails.append(name)
+try:
+    srv.stdout.readline()
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", f"--use-file-for-fake-video-capture={vid}"])
+        c = b.new_context(viewport={"width": 390, "height": 844}, permissions=["camera"])
+        pg = c.new_page(); errs = []
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None); pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto("http://127.0.0.1:8123/"); pg.wait_for_timeout(300)
+        check("ask box hidden on first visit", not pg.locator("#ask").is_visible())
+        pg.screenshot(path=shots / "1-home.png")
+        pg.click("#start")
+        pg.wait_for_selector("#alarm.on", timeout=15000); said = pg.inner_text("#says"); pg.screenshot(path=shots / "2-panic.png")
+        check("says iron is plugged in: " + said, "iron is still plugged in" in said)
+        pg.wait_for_selector("li[data-item=door].ok", timeout=15000); pg.wait_for_timeout(1300); pg.screenshot(path=shots / "3-walk.png")
+        check("iron fixed", pg.locator("li[data-item=iron].ok").count() == 1)
+        pg.click("#leave"); pg.wait_for_selector("#says:has-text('skipped the window')", timeout=8000)
+        check("stops me for the skipped window", True)
+        srv.stdin.write(b"x"); srv.stdin.flush()
+        pg.wait_for_selector("li[data-item=window].ok", timeout=15000)
+        pg.click("#leave"); pg.wait_for_selector("body[data-screen=home]", timeout=8000)
+        check("lets me go", "Go!" in pg.inner_text("#reply"))
+        pg.fill("#q", "did I turn off the stove?"); pg.keyboard.press("Enter")
+        pg.wait_for_selector("#reply img"); pg.wait_for_timeout(400)
+        check("answers with a photo", pg.evaluate("document.querySelector('#reply img').naturalWidth") > 0 and "Yes" in pg.inner_text("#reply"))
+        pg.screenshot(path=shots / "4-ask.png", full_page=True)
+        pg.set_input_files("#file", str(mp4)); pg.wait_for_selector("body[data-screen=walk]")
+        pg.wait_for_selector("#says:has-text('skipped')", timeout=30000)
+        check("a video file is walked to the end", True)
+        pg.click("#stop"); pg.set_viewport_size({"width": 1280, "height": 720}); pg.wait_for_timeout(200); pg.screenshot(path=shots / "5-desktop.png")
+        pg.set_viewport_size({"width": 320, "height": 568}); check("no sideways scroll at 320px", pg.evaluate("document.documentElement.scrollWidth") <= 320)
+        check("no console errors " + str(errs), not errs)
+        # Closing Chromium can hang on the fake camera file, so leave without waiting for it.
+        print('FAILED' if fails else 'ALL PASSED', flush=True)
+        srv.kill(); c.close(); os._exit(1 if fails else 0)
+finally:
+    srv.kill()
