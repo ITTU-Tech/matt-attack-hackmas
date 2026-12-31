@@ -15,12 +15,12 @@ import { createApp } from './server.js'; import { createStore } from './lib/stor
 const s=(item,state)=>[{item,state,note:'test'}];
 const full=[s('stove','safe'),s('stove','safe'),s('iron','unsafe'),s('iron','safe'),s('iron','safe'),s('door','safe'),s('door','safe')];
 const late=[s('window','safe'),s('window','safe')];
-const hotel=[[...s('light','unsafe'),{item:'things',state:'unsafe',note:'t',things:['shoes','passport']}],s('ac','safe'),s('ac','safe')];
-let q=[...full], windowOk=false; 
+const hotel0=[[...s('light','unsafe'),{item:'things',state:'unsafe',note:'t',things:['shoes','passport']}],s('ac','safe'),s('ac','safe')];
+let hotel=[...hotel0]; let q=[...full], windowOk=false; 
 const app=createApp({store:createStore(process.argv[1]),vision:async(_,mode)=>{await new Promise(r=>setTimeout(r,250));
  if(mode==='hotel') return hotel.shift()??[];
  if(q.length) return q.shift(); if(windowOk&&late.length) return late.shift(); return [];}});
-process.stdin.on('data',()=>{windowOk=true});
+process.stdin.on('data',()=>{if(windowOk) hotel=[hotel0[0]]; windowOk=true});
 app.listen(8123,'127.0.0.1',()=>console.log('up'));
 """
 srv = subprocess.Popen(["node", "--input-type=module", "-e", js, tempfile.mkdtemp()], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -69,6 +69,14 @@ try:
         pg.set_viewport_size({"width": 1280, "height": 720}); pg.wait_for_timeout(200); pg.screenshot(path=shots / "5-desktop.png")
         pg.set_viewport_size({"width": 320, "height": 568}); check("no sideways scroll at 320px", pg.evaluate("document.documentElement.scrollWidth") <= 320)
         # A lost answer (bad wifi) must not leave Matt waiting forever.
+        # The test browser cannot play MP4, so it gets the test clip under the same name.
+        check('sample clip is served', pg.request.get('http://127.0.0.1:8123/sample-room.mp4').headers['content-type'] == 'video/mp4')
+        pg.set_viewport_size({'width': 390, 'height': 844}); pg.route('**/sample-room.mp4', lambda r: r.fulfill(body=mp4.read_bytes(), content_type='video/webm'))
+        srv.stdin.write(b'x'); srv.stdin.flush(); pg.wait_for_timeout(300); pg.click('#sample'); pg.wait_for_selector('#alarm.on', timeout=15000)
+        check('sample is labelled', pg.locator('#isSample').is_visible()); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=20000); pg.wait_for_timeout(2300); pg.screenshot(path=shots / '9-sample.png')
+        for _ in range(3): n = pg.locator('#todo button').count(); pg.locator('#todo button').first.click(); pg.wait_for_function('n => document.querySelectorAll("#todo button").length < n', arg=n, timeout=8000)
+        pg.click('#leave'); pg.wait_for_selector("#says:has-text('press Stop')", timeout=8000); check('sample end tells what to do', True); pg.click('#stop'); pg.screenshot(path=shots / '10-home.png', full_page=True)
+        pg.click('#start'); check('a real check is not labelled sample', pg.locator('#walk').count() == 1 and (pg.wait_for_selector('body[data-screen=walk]') and not pg.locator('#isSample').is_visible())); pg.click('#stop')
         seen = []
         def frame(r):
             seen.append(r)

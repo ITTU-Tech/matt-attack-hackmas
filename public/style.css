@@ -22,6 +22,8 @@ p { margin: 0; }
 button { font: inherit; cursor: pointer; border: 0; border-radius: 6px; min-height: 48px; padding: 10px 18px; background: var(--paper); color: var(--ink); }
 button.main { background: var(--amber); font: 400 25px/1 var(--stencil); padding: 16px 28px; }
 #home .main { width: 100%; min-height: 64px; }
+#sample { width: 100%; background: transparent; color: var(--paper); border: 2px solid var(--paper); }
+#isSample { position: absolute; z-index: 1; top: calc(82px + env(safe-area-inset-top)); left: 12px; background: var(--ink); padding: 4px 10px; border-radius: 5px; font-size: 14px; }
 button.plain { background: transparent; color: var(--paper); border: 2px solid currentColor; }
 button:disabled { opacity: .55; cursor: default; }
 .link { background: none; color: var(--paper); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 44px; padding: 10px; display: inline-flex; align-items: center; }

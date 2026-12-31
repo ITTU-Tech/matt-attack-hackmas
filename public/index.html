@@ -19,6 +19,7 @@
   </fieldset>
   <p id="lead" class="lead">Show Matt your stove, iron, window and door before you leave. He panics, so you don't have to.</p>
   <button id="start" class="main">Check my home</button>
+  <button id="sample">Not leaving? Try a sample room</button>
   <label class="link">Use a video instead<input id="file" type="file" accept="video/*"></label>
   <p id="homeError" class="error" role="alert"></p>
   <section id="ask" hidden>
@@ -35,6 +36,7 @@
 
 <main id="walk" class="screen">
   <video id="cam" playsinline muted></video>
+  <p id="isSample" hidden>Sample room. Matt is really looking.</p>
   <ul id="items" aria-label="Things to check"></ul>
   <div id="alarm" aria-hidden="true"><div><img src="matt-panic.webp" alt=""><b>MATT ATTACK!</b><span id="what"></span></div></div>
   <div class="floor">

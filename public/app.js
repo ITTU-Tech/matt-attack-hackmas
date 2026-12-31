@@ -154,11 +154,11 @@ async function step(me) {
   await me.pending;
 }
 
-async function begin(openSource) {
+async function begin(openSource, sample = false) {
   $('homeError').textContent = '';
-  $('start').disabled = true;
+  $('start').disabled = $('sample').disabled = true;
   const v = $('cam');
-  const me = { poor: 0 };
+  const me = { poor: 0, sample };
   try {
     me.close = await openSource(v, me);
     me.trip = (await api('POST', `trips?mode=${mode}`)).trip;
@@ -167,9 +167,10 @@ async function begin(openSource) {
     $('homeError').textContent = e.name === 'NotAllowedError' ? 'Matt needs the camera. Allow it in your browser, then try again.'
       : e.name === 'NotFoundError' ? 'No camera found. You can use a video instead.' : e.message;
     return;
-  } finally { $('start').disabled = false; }
+  } finally { $('start').disabled = $('sample').disabled = false; }
   run = me;
   drawItems(me.trip);
+  $('isSample').hidden = !sample;
   show('walk');
   mood('worried');
   say(`Before you go! ${next(me.trip)}`);
@@ -225,6 +226,7 @@ async function leave() {
     } else {
       alarm(v.unsafe.includes('things') ? shout(stillOut(trip)) : '');
       say(v.unsafe.length ? (trip.mode === 'hotel' ? `Not yet! Look after ${names(v.unsafe)}.` : `Not yet! Fix ${names(v.unsafe)} and show me again.`)
+        : me.sample && v.skipped.length ? `Wait! You skipped ${names(v.skipped)}. This sample never shows it, so press Stop and ask me about your shoes.`
         : v.skipped.length ? `Wait! You skipped ${names(v.skipped)}.` : `Wait! I need a better look at ${names(v.unclear)}.`);
     }
   } catch (e) { say(e.message, false); } finally { me.leaving = false; $('leave').disabled = false; }
@@ -245,6 +247,19 @@ function setMode(m) {
 $('modes').onchange = (e) => setMode(e.target.value);
 try { setMode(localStorage.getItem('mode')); } catch { setMode('home'); }
 $('start').onclick = () => begin(camera);
+$('sample').onclick = async () => {
+  setMode('hotel');
+  const label = $('sample').textContent;
+  $('sample').textContent = 'Opening the room...';
+  await begin(async (v, me) => {
+    const r = await fetch('sample-room.mp4', { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (!r?.ok) throw new Error("The sample room didn't load. Try again.");
+    const clip = await r.blob().catch(() => { throw new Error("The sample room didn't load. Try again."); });
+    $('sample').textContent = label;
+    return fromFile(clip)(v, me);
+  }, true);
+  $('sample').textContent = label;
+};
 $('file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) begin(fromFile(f)); };
 $('stop').onclick = () => { window.speechSynthesis?.cancel(); end(); mood('calm'); };
 $('leave').onclick = leave;

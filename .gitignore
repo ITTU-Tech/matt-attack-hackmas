@@ -1,6 +1,7 @@
 node_modules/
 data/
 *.mp4
+!public/sample-room.mp4
 *.mov
 .env*
 tmp/
