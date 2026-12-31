@@ -98,3 +98,11 @@ test('hotel: panic, tap, go, and the home check is still remembered', async (t) 
   assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photo}`)).status, 200);
   assert.equal((await call('GET', '/api/ask?q=stove')).json.kind, 'yes');
 });
+
+test('the daily limit survives a restart and starts again the next day', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'matt-'));
+  assert.equal(createStore(root).spend('2027-01-01', 2), true);
+  assert.equal(createStore(root).spend('2027-01-01', 2), true);
+  assert.equal(createStore(root).spend('2027-01-01', 2), false);
+  assert.equal(createStore(root).spend('2027-01-02', 2), true);
+});

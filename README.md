@@ -12,7 +12,7 @@ Work in progress for [Fly.io Hack-mas 2026](https://fly.io/hackmas/).
 
 On a Fly.io Sprite, set `ANTHROPIC_BASE_URL` to the Claude connector's gateway URL and `ANTHROPIC_API_KEY=sprites` (a placeholder; the real credential never enters the Sprite).
 
-`MATT_MODEL` changes the model (default `claude-opus-5-6`). `MATT_VISION=cli` uses a local Claude Code sign-in instead, for slow offline tests.
+`MATT_MODEL` changes the model (default `claude-opus-5-6`). `MATT_DAILY` is the most pictures Matt looks at in one day, for everyone together (default 300, about 1 US cent each). `MATT_VISION=cli` uses a local Claude Code sign-in instead, for slow offline tests.
 
 ## Test it
 

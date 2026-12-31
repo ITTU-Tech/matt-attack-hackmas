@@ -25,15 +25,10 @@ async function body(req, limit) {
   return Buffer.concat(parts);
 }
 
-export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxDaily = 2000 }) {
+export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxDaily = 300 }) {
   const busy = new Set();
-  let day = '';
-  let used = 0;
   const spend = () => {
-    const today = new Date(now()).toISOString().slice(0, 10);
-    if (today !== day) { day = today; used = 0; }
-    if (used >= maxDaily) throw new HttpError(429, 'Matt has looked at enough homes for today. Try again tomorrow.');
-    used += 1;
+    if (!store.spend(new Date(now()).toISOString().slice(0, 10), maxDaily)) throw new HttpError(429, 'Matt has looked at enough rooms for today. Try again tomorrow.');
   };
 
   async function api(req, res, url) {
@@ -143,6 +138,8 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORT || 8080);
-  createApp({ vision: pickVision(), store: createStore(process.env.MATT_DATA || path.join(here, 'data')) })
+  const maxDaily = Number(process.env.MATT_DAILY || 300);
+  if (!Number.isInteger(maxDaily) || maxDaily < 0) throw new Error('MATT_DAILY must be a whole number');
+  createApp({ maxDaily, vision: pickVision(), store: createStore(process.env.MATT_DATA || path.join(here, 'data')) })
     .listen(port, () => console.log(`Matt is worrying at http://localhost:${port}`));
 }
