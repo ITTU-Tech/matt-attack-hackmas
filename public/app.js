@@ -247,16 +247,19 @@ function setMode(m) {
 $('modes').onchange = (e) => setMode(e.target.value);
 try { setMode(localStorage.getItem('mode')); } catch { setMode('home'); }
 $('start').onclick = () => begin(camera);
+// The sample clip loads while people read the first screen. If that fails, the tap tries again.
+let clip = null;
+const loadClip = () => clip ??= fetch('sample-room.mp4', { signal: AbortSignal.timeout(60_000) })
+  .then((r) => { if (!r.ok) throw new Error(); return r.blob(); })
+  .catch(() => { clip = null; throw new Error("The sample room didn't load. Try again."); });
 $('sample').onclick = async () => {
   setMode('hotel');
   const label = $('sample').textContent;
   $('sample').textContent = 'Opening the room...';
   await begin(async (v, me) => {
-    const r = await fetch('sample-room.mp4', { signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    if (!r?.ok) throw new Error("The sample room didn't load. Try again.");
-    const clip = await r.blob().catch(() => { throw new Error("The sample room didn't load. Try again."); });
+    const room = await loadClip();
     $('sample').textContent = label;
-    return fromFile(clip)(v, me);
+    return fromFile(room)(v, me);
   }, true);
   $('sample').textContent = label;
 };
@@ -295,3 +298,4 @@ $('forget').onclick = async () => {
   try { await api('DELETE', 'home'); $('reply').textContent = ''; refresh(); } catch (e) { $('reply').textContent = e.message; }
 };
 try { ITEMS = (await api('GET', 'items')).items; refresh(); } catch (e) { $('homeError').textContent = e.message; }
+if (!navigator.connection?.saveData) loadClip().catch(() => {});

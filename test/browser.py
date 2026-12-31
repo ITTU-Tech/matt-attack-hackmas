@@ -72,11 +72,20 @@ try:
         # The test browser cannot play MP4, so it gets the test clip under the same name.
         check('sample clip is served', pg.request.get('http://127.0.0.1:8123/sample-room.mp4').headers['content-type'] == 'video/mp4')
         pg.set_viewport_size({'width': 390, 'height': 844}); pg.route('**/sample-room.mp4', lambda r: r.fulfill(body=mp4.read_bytes(), content_type='video/webm'))
+        gets = []; pg.on('request', lambda r: gets.append(1) if 'sample-room' in r.url else None)
+        pg.goto('http://127.0.0.1:8123/'); pg.wait_for_timeout(1000); check('sample clip loads before the tap', len(gets) == 1)
         srv.stdin.write(b'x'); srv.stdin.flush(); pg.wait_for_timeout(300); pg.click('#sample'); pg.wait_for_selector('#alarm.on', timeout=15000)
+        check('the tap does not load the clip again', len(gets) == 1)
         check('sample is labelled', pg.locator('#isSample').is_visible()); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=20000); pg.wait_for_timeout(2300); pg.screenshot(path=shots / '9-sample.png')
         for _ in range(3): n = pg.locator('#todo button').count(); pg.locator('#todo button').first.click(); pg.wait_for_function('n => document.querySelectorAll("#todo button").length < n', arg=n, timeout=8000)
         pg.click('#leave'); pg.wait_for_selector("#says:has-text('press Stop')", timeout=8000); check('sample end tells what to do', True); pg.click('#stop'); pg.screenshot(path=shots / '10-home.png', full_page=True)
         pg.click('#start'); check('a real check is not labelled sample', pg.locator('#walk').count() == 1 and (pg.wait_for_selector('body[data-screen=walk]') and not pg.locator('#isSample').is_visible())); pg.click('#stop')
+        # The early load fails (bad wifi): say nothing, and the tap tries again.
+        known = len(errs); gets.clear()
+        pg.route('**/sample-room.mp4', lambda r: r.abort() if len(gets) == 1 else r.fulfill(body=mp4.read_bytes(), content_type='video/webm'))
+        pg.goto('http://127.0.0.1:8123/'); pg.wait_for_timeout(1000); quiet = pg.inner_text('#homeError') == ''
+        pg.click('#sample'); pg.wait_for_selector('body[data-screen=walk]', timeout=10000); check('a failed early load stays quiet and the tap retries', quiet and len(gets) == 2)
+        pg.click('#stop'); del errs[known:]
         seen = []
         def frame(r):
             seen.append(r)

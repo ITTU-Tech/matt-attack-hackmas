@@ -113,7 +113,7 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
     try { data = await readFile(full); } catch { throw new HttpError(404, 'Not found.'); }
     res.writeHead(200, {
       'content-type': TYPES[path.extname(full)] ?? 'application/octet-stream',
-      'cache-control': 'no-cache',
+      'cache-control': full.endsWith('.mp4') ? 'public, max-age=3600' : 'no-cache',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'permissions-policy': 'camera=(self), microphone=()',
