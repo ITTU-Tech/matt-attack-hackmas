@@ -74,6 +74,9 @@ try:
         pg.set_viewport_size({'width': 390, 'height': 844}); pg.route('**/sample-room.mp4', lambda r: r.fulfill(body=mp4.read_bytes(), content_type='video/webm'))
         gets = []; pg.on('request', lambda r: gets.append(1) if 'sample-room' in r.url else None)
         pg.goto('http://127.0.0.1:8123/'); pg.wait_for_timeout(1000); check('sample clip loads before the tap', len(gets) == 1)
+        # On a slow connection Matt's pictures come before the clip.
+        slow = []; gets.clear(); pg.route('**/matt-calm.webp', lambda r: slow.append(r)); pg.goto('http://127.0.0.1:8123/', wait_until='commit'); pg.wait_for_timeout(1200)
+        held = len(slow) > 0 and len(gets) == 0; [r.continue_() for r in slow]; pg.unroute('**/matt-calm.webp'); pg.wait_for_timeout(800); check('the clip waits for the pictures', held and len(gets) == 1)
         srv.stdin.write(b'x'); srv.stdin.flush(); pg.wait_for_timeout(300); pg.click('#sample'); pg.wait_for_selector('#alarm.on', timeout=15000)
         check('the tap does not load the clip again', len(gets) == 1)
         check('sample is labelled', pg.locator('#isSample').is_visible()); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=20000); pg.wait_for_timeout(2300); pg.screenshot(path=shots / '9-sample.png')

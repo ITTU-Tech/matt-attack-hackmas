@@ -298,4 +298,6 @@ $('forget').onclick = async () => {
   try { await api('DELETE', 'home'); $('reply').textContent = ''; refresh(); } catch (e) { $('reply').textContent = e.message; }
 };
 try { ITEMS = (await api('GET', 'items')).items; refresh(); } catch (e) { $('homeError').textContent = e.message; }
+// Matt's own pictures come first, so the clip waits for them.
+if (document.readyState !== 'complete') await new Promise((done) => addEventListener('load', done, { once: true }));
 if (!navigator.connection?.saveData) loadClip().catch(() => {});
