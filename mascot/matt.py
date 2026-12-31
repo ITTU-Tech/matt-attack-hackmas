@@ -1,5 +1,5 @@
 """3D Matt. Run through the shared queue:
-python C:/Users/marve/.claude/blenderq/blenderq.py -b --factory-startup -P matt.py -- OUTDIR SIZE SAMPLES BRISTLES [moods]"""
+blender -b --factory-startup -P matt.py -- OUTDIR SIZE SAMPLES BRISTLES [moods]"""
 import bpy, sys, math, os
 import numpy as np
 from mathutils import Vector

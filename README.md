@@ -31,3 +31,5 @@ On a Fly.io Sprite, set `ANTHROPIC_BASE_URL` to the Claude connector's gateway U
 The AI only reports what is in each picture. Plain code decides: one unsafe look raises the alarm, two clear looks in a row are needed to pass, an unclear look never clears a problem, and a skipped item stops you. Matt never says a home is safe or a door is locked.
 
 In a hotel, lights and forgotten things are cleared only by your tap: one dark lamp says nothing about the others. Matt saves that as your word ("You told me you packed your shoes"), not as something he saw. Once you say a kind of thing is packed, he does not warn about that kind again in the same check.
+
+What was checked, and what was not: [docs/security.md](docs/security.md).

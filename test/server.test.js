@@ -106,3 +106,42 @@ test('the daily limit survives a restart and starts again the next day', async (
   assert.equal(createStore(root).spend('2027-01-01', 2), false);
   assert.equal(createStore(root).spend('2027-01-02', 2), true);
 });
+
+test('one address cannot use up the day for everyone, even without cookies', async (t) => {
+  const { app, base, call } = await start(async () => [], { maxLooksEach: 2, maxTripsEach: 3, maxTrips: 5 });
+  t.after(() => app.close());
+  const from = (ip) => ({ 'fly-client-ip': ip });
+  const fresh = (headers) => fetch(`${base}/api/trips`, { method: 'POST', headers }).then((r) => r.status);
+  const id = (await call('POST', '/api/trips', undefined, from('1.1.1.1'))).json.trip.id;
+  const look = (headers) => call('POST', `/api/trips/${id}/frame`, JPEG, headers);
+  assert.equal((await look(from('1.1.1.1'))).status, 200);
+  assert.equal((await look(from('1.1.1.1'))).status, 200);
+  assert.equal((await look(from('1.1.1.1'))).status, 429);
+  assert.equal((await look({ ...from('1.1.1.1'), 'x-forwarded-for': '9.9.9.9' })).status, 429); // a made-up address does not help
+  assert.equal((await look(from('2.2.2.2'))).status, 200);
+  assert.equal(await fresh(from('1.1.1.1')), 201);
+  assert.equal(await fresh(from('1.1.1.1')), 201);
+  assert.equal(await fresh(from('1.1.1.1')), 429);
+  assert.equal(await fresh({ 'x-forwarded-for': '5.5.5.5, 1.1.1.1' }), 429);
+  assert.equal(await fresh(from('2a01:4f8:1:2::1')), 201);
+  assert.equal(await fresh({}), 201);
+  assert.equal(await fresh({}), 429); // the shared cap
+});
+
+test('one IPv6 connection counts once, and the count starts again the next day', async (t) => {
+  let at = Date.parse('2027-01-01T10:00:00Z');
+  const { app, call } = await start(async () => [], { maxTripsEach: 1, now: () => at });
+  t.after(() => app.close());
+  const make = (ip) => call('POST', '/api/trips', undefined, { 'fly-client-ip': ip }).then((r) => r.status);
+  assert.equal(await make('2a01:4f8:1:2::1'), 201);
+  assert.equal(await make('2a01:4f8:1:2:9:9:9:9'), 429);
+  assert.equal(await make('2a01:4f8:1:3::1'), 201);
+  at += 24 * 3600_000;
+  assert.equal(await make('2a01:4f8:1:2::1'), 201);
+});
+
+test('a broken address is refused, not an error', async (t) => {
+  const { app, call } = await start(async () => []);
+  t.after(() => app.close());
+  assert.equal((await call('GET', '/%')).status, 400);
+});

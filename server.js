@@ -25,10 +25,30 @@ async function body(req, limit) {
   return Buffer.concat(parts);
 }
 
-export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxDaily = 300 }) {
+// Fly's proxy sets Fly-Client-IP (https://fly.io/docs/networking/request-headers/). The last X-Forwarded-For entry is the
+// one the nearest proxy added; earlier ones can be made up. No header (a local run): null, and only the shared limits count.
+function visitor(req) {
+  const ip = (req.headers['fly-client-ip'] || req.headers['x-forwarded-for']?.split(',').at(-1) || '').trim();
+  // One IPv6 connection owns a whole /64, so count that, not each address in it.
+  return ip.includes(':') && !ip.includes('.') ? ip.split('::')[0].split(':').slice(0, 4).join(':') : ip || null;
+}
+
+export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxDaily = 300, maxLooksEach = 100, maxTripsEach = 40, maxTrips = 1000 }) {
   const busy = new Set();
-  const spend = () => {
-    if (!store.spend(new Date(now()).toISOString().slice(0, 10), maxDaily)) throw new HttpError(429, 'Matt has looked at enough rooms for today. Try again tomorrow.');
+  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const full = 'Matt has looked at enough rooms for today. Try again tomorrow.';
+  // Addresses are only counted in memory for the day, never saved.
+  let counts = { day: '', seen: new Map() };
+  const count = (key, max) => {
+    if (counts.day !== today()) counts = { day: today(), seen: new Map() };
+    const n = counts.seen.get(key) ?? 0;
+    if (n >= max) throw new HttpError(429, full);
+    counts.seen.set(key, n + 1);
+  };
+  const spend = (req) => {
+    const who = visitor(req);
+    if (who) count(`look ${who}`, maxLooksEach);
+    if (!store.spend(today(), maxDaily)) throw new HttpError(429, full);
   };
 
   async function api(req, res, url) {
@@ -55,6 +75,9 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
     if (route === 'POST trips') {
       const mode = url.searchParams.get('mode') ?? 'home';
       if (!Object.hasOwn(MODES, mode)) throw new HttpError(400, 'No such check.');
+      const who = visitor(req);
+      if (who) count(`trip ${who}`, maxTripsEach);
+      count('trips', maxTrips);
       const trip = newTrip(randomUUID(), now(), mode);
       await store.save(home, trip);
       return send(201, { trip });
@@ -86,7 +109,7 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
         const jpeg = await body(req, MAX_JPEG);
         if (jpeg.length < 100 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new HttpError(415, 'That is not a JPEG picture.');
         if (trip.frames >= maxFrames) throw new HttpError(429, 'This check is too long. Start a new one.');
-        spend();
+        spend(req);
         const at = now();
         let sightings;
         try { sightings = await vision(jpeg, trip.mode); } catch (e) {
@@ -107,7 +130,9 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
   async function page(req, res, url) {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Not allowed.');
     const root = path.join(here, 'public');
-    const full = path.normalize(path.join(root, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname)));
+    let name;
+    try { name = decodeURIComponent(url.pathname); } catch { throw new HttpError(400, 'Bad address.'); }
+    const full = path.normalize(path.join(root, name === '/' ? 'index.html' : name));
     if (!full.startsWith(root + path.sep)) throw new HttpError(404, 'Not found.');
     let data;
     try { data = await readFile(full); } catch { throw new HttpError(404, 'Not found.'); }
@@ -124,6 +149,7 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
 
   return http.createServer(async (req, res) => {
     try {
+      if (!URL.canParse(req.url, 'http://x')) throw new HttpError(400, 'Bad address.');
       const url = new URL(req.url, 'http://x');
       await (url.pathname.startsWith('/api/') ? api : page)(req, res, url);
     } catch (e) {

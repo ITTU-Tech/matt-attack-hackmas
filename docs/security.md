@@ -1,0 +1,33 @@
+# Security notes
+
+What was checked on 31 December 2026, and what was not. This is a list of checks, not a promise.
+
+## What is protected, and how
+
+| Risk | What stops it |
+|---|---|
+| Someone takes the AI key | The key is not on the Sprite. The app calls the Claude connector's gateway with a placeholder |
+| Someone runs up the AI bill | 300 pictures a day for everyone together (`MATT_DAILY`, kept on disk), 100 a day per internet address, 150 per check, 600 KB per picture |
+| Someone fills the disk | 40 new checks a day per address, 1,000 for everyone |
+| Someone sees another person's room | Checks and photos belong to a random ID in a cookie that page scripts cannot read. Another visitor gets "not found" |
+| Another website uses your visit | Requests from other sites are refused, and the page cannot be put in a frame |
+| A sign in the room tells the AI to say "safe" | The AI can only pick from fixed words, and plain code decides. Two test signs were ignored |
+| Path tricks to read server files | Only files in `public/` are served |
+
+Internet addresses are counted in memory for the day and never saved.
+
+## Tests
+
+`npm test` covers limits, other visitors, other sites, wrong files, path tricks and two requests at once. A search for keys through every file and every saved version found none, and `npm audit` found no known problems in the packages.
+
+## Known limits
+
+- Photos of what Matt finds stay on the Sprite until you press "Forget everything". There is no automatic clean-up yet.
+- People behind one shared address share its limit, and the per-address count starts again when the app restarts. The 300 a day does not.
+- Someone with many addresses can still use up the day. That costs at most 300 pictures, and Matt is closed until the next day (UTC).
+- Matt can be wrong. He never says a home is safe or a door is locked.
+
+## Not tested
+
+- The per-address limit against real visitors on the public address.
+- Heavy traffic, and an outside security review.
