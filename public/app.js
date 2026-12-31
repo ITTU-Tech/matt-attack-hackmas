@@ -46,6 +46,28 @@ let playing = [];
 const hush = () => { for (const o of playing.splice(0)) o.stop(); };
 const TUNE = [[659, 1], [659, 1], [659, 2], [659, 1], [659, 1], [659, 2], [659, 1], [784, 1], [523, 1], [587, 1], [659, 3]];
 const TUNE_MS = 1500;
+// The same tune played well, on small bells: only when everything is on the nice list.
+function bells() {
+  if (sound?.state !== 'running') return 0;
+  hush();
+  const beat = 0.17;
+  let t = sound.currentTime + 0.05;
+  for (const [hz, b] of TUNE) {
+    for (const [part, loud] of [[2, 0.22], [5.4, 0.05]]) {
+      const o = sound.createOscillator();
+      const g = sound.createGain();
+      o.frequency.value = hz * part;
+      g.gain.setValueAtTime(loud, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+      o.connect(g).connect(sound.destination);
+      o.start(t);
+      o.stop(t + 0.7);
+      playing.push(o);
+    }
+    t += b * beat;
+  }
+  return 2700;
+}
 function jingle() {
   if (sound?.state !== 'running') return 0;
   hush();
@@ -288,7 +310,7 @@ async function leave(anyway = false) {
       $('reply').textContent = bye;
       drawLast(trip);
       $('reply').scrollIntoView({ block: 'start' });
-      return say(bye);
+      return say(bye, true, trip.cleared ? bells() : 0);
     }
     me.asked = true;
     drawItems(trip);
@@ -321,7 +343,7 @@ function drawLast(trip) {
     if (i.status === 'unsafe') return { state: 'unsafe', name: label, text: `still ${BAD[k]}`, photo: i.photo };
     return { state: 'unseen', name: label, text: i.status === 'unseen' ? 'not checked' : 'never seen clearly' };
   });
-  $('last').replaceChildren(...rows.map((r) => {
+  const row = (r) => {
     const li = Object.assign(document.createElement('li'), { className: r.state });
     const name = Object.assign(document.createElement('b'), { textContent: r.name });
     const text = Object.assign(document.createElement('span'), { textContent: r.text });
@@ -333,7 +355,17 @@ function drawLast(trip) {
       li.append(a);
     }
     return li;
-  }));
+  };
+  // The things are nice or naughty, never the person.
+  const group = (cls, title, states) => {
+    const mine = rows.filter((r) => states.includes(r.state));
+    if (!mine.length) return [];
+    const ul = document.createElement('ul');
+    ul.append(...mine.map(row));
+    return [Object.assign(document.createElement('h3'), { className: cls, textContent: title }), ul];
+  };
+  $('last').replaceChildren(...group('naughty', 'Naughty', ['unsafe']), ...group('missed', 'Not checked', ['unseen']), ...group('nice', 'Nice', ['ok', 'said', 'none']));
+  $('lastTitle').textContent = rows.every((r) => ['ok', 'said', 'none'].includes(r.state)) ? 'All on the nice list' : 'Your last check';
 }
 async function refresh() {
   try { drawLast((await api('GET', 'latest')).trip); } catch { /* the start button will show the problem */ }
