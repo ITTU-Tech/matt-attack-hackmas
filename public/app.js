@@ -75,12 +75,14 @@ function jingle() {
 }
 function show(name) { document.body.dataset.screen = name; }
 function drawItems(trip) {
+  const now = nextKey(trip);
   $('items').replaceChildren(...Object.keys(trip.items).map((k) => {
     const i = ITEMS[k];
     const li = document.createElement('li');
     const s = trip.items[k].status;
     li.className = s;
     li.dataset.item = k;
+    if (k === now) li.setAttribute('aria-current', 'step');
     li.append(i.label, Object.assign(document.createElement('small'), { textContent: s === 'ok' ? i.ok : WORD[s] }));
     return li;
   }));
@@ -107,13 +109,24 @@ function alarm(what) {
   navigator.vibrate?.([200, 80, 200]);
   alarmTimer = setTimeout(() => { $('alarm').classList.remove('on'); if (run) restMood(run.trip); }, what.length > 30 ? 2200 : 1400);
 }
-function next(trip) {
+function nextKey(trip) {
   const open = (...st) => Object.keys(trip.items).find((k) => st.includes(trip.items[k].status));
-  const k = open('unseen', 'unsure', 'checking') ?? open('unsafe');
+  return open('checking') ?? open('unsure') ?? open('unseen') ?? open('unsafe');
+}
+function next(trip) {
+  const k = nextKey(trip);
   if (!k) return 'That is everything on my list. Tap "I\'m leaving".';
   return (trip.items[k].status === 'unsafe' && ITEMS[k].fix) || (trip.items[k].status === 'unsure' && trip.items[k].need) || ITEMS[k].ask;
 }
+// The corners around the picture show that he is looking, and what came of it.
+let glance;
+function view(state) {
+  clearTimeout(glance);
+  $('view').className = state;
+  if (state === 'good' || state === 'bad') glance = setTimeout(() => view(''), 900);
+}
 function react(res) {
+  view(res.events.some((e) => e.type === 'panic') ? 'bad' : res.events.some((e) => e.type === 'ok' || e.type === 'fixed') ? 'good' : '');
   run.trip = res.trip;
   drawItems(res.trip);
   const pick = (t) => res.events.find((e) => e.type === t);
@@ -179,12 +192,14 @@ async function look(me) {
     return;
   }
   me.poor = 0;
+  if (!['good', 'bad'].includes($('view').className)) view('looking');
   const photo = await jpeg(v);
   try {
     const res = await api('POST', `trips/${me.trip.id}/frame`, photo);
     if (run === me) react(res);
   } catch (e) {
     if (run !== me) return;
+    view('');
     say(e.message, false);
     if (e.status === 429) me.full = true;
     await wait(1500);
@@ -269,9 +284,11 @@ async function leave(anyway = false) {
       end();
       mood(trip.cleared ? 'calm' : 'worried');
       $('homeError').after($('reply'));
-      $('reply').textContent = text;
-      $('reply').scrollIntoView({ block: 'nearest' });
-      return say(trip.cleared ? 'Phew. Go. I will remember for you.' : 'OK. Go. I will worry for both of us.');
+      const bye = trip.cleared ? 'Phew. Go. I will remember for you.' : 'OK. Go. I will worry for both of us.';
+      $('reply').textContent = bye;
+      drawLast(trip);
+      $('reply').scrollIntoView({ block: 'start' });
+      return say(bye);
     }
     me.asked = true;
     drawItems(trip);
@@ -286,8 +303,40 @@ async function leave(anyway = false) {
     say(`${wrong ? `Not yet! ${wrong}` : 'Wait.'} ${open}${me.sample && !wrong ? ' This sample never shows it, so pick a button.' : ''}`.trim(), true, wrong && sound ? TUNE_MS : 0);
   } catch (e) { say(e.message, false); } finally { me.leaving = false; $('leave').disabled = false; if (run === me) for (const b of $('todo').children) b.disabled = false; }
 }
+// The proof: one row per thing, with the photo he took. What you told him is marked as your word.
+const BAD = { stove: 'on', iron: 'plugged in', window: 'open', door: 'open', ac: 'on', light: 'on' };
+function drawLast(trip) {
+  $('ask').hidden = !trip || !trip.frames;
+  if ($('ask').hidden) return;
+  const at = new Date(trip.finishedAt ?? trip.startedAt);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : at.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('lastWhen').textContent = `${day} at ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}${trip.finishedAt ? '' : ', not finished'}`;
+  const rows = Object.entries(trip.items).flatMap(([k, i]) => {
+    const label = ITEMS[k].label;
+    const found = Object.entries(i.found ?? {}).map(([kind, f]) => ({ state: f.packedAt ? 'said' : 'unsafe', name: `Your ${THING[kind] ?? kind}`, text: f.packedAt ? 'you said packed' : 'still out', photo: f.photo }));
+    if (found.length) return found;
+    if (i.status === 'none') return { state: 'none', name: label, text: 'you said none here' };
+    if (i.status === 'ok') return { state: i.told ? 'said' : 'ok', name: label, text: i.told ? `you said ${ITEMS[k].ok}` : k === 'things' ? 'nothing left behind' : ITEMS[k].ok, photo: i.photo };
+    if (i.status === 'unsafe') return { state: 'unsafe', name: label, text: `still ${BAD[k]}`, photo: i.photo };
+    return { state: 'unseen', name: label, text: i.status === 'unseen' ? 'not checked' : 'never seen clearly' };
+  });
+  $('last').replaceChildren(...rows.map((r) => {
+    const li = Object.assign(document.createElement('li'), { className: r.state });
+    const name = Object.assign(document.createElement('b'), { textContent: r.name });
+    const text = Object.assign(document.createElement('span'), { textContent: r.text });
+    li.append(name, text);
+    if (r.photo) {
+      const src = `/api/trips/${trip.id}/photo/${r.photo}`;
+      const a = Object.assign(document.createElement('a'), { href: src, target: '_blank' });
+      a.append(Object.assign(new Image(), { src, loading: 'lazy', alt: `Photo of ${r.name.toLowerCase()}, open it large` }));
+      li.append(a);
+    }
+    return li;
+  }));
+}
 async function refresh() {
-  try { const { trip } = await api('GET', 'latest'); $('ask').hidden = !trip || !trip.frames; } catch { /* the start button will show the problem */ }
+  try { drawLast((await api('GET', 'latest')).trip); } catch { /* the start button will show the problem */ }
 }
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 

@@ -12,7 +12,7 @@
 <main id="home" class="screen">
   <div class="bulbs" data-bulbs></div>
   <div class="face hero" data-face></div>
-  <h1>Matt Attack</h1>
+  <h1><img src="title.svg" width="455" height="224" alt="Matt Attack"></h1>
   <fieldset id="modes">
     <legend class="sr">What are you leaving?</legend>
     <label><input type="radio" name="mode" value="home" checked>Home</label>
@@ -24,6 +24,16 @@
   <label class="link">Use a video instead<input id="file" type="file" accept="video/*"></label>
   <p id="homeError" class="error" role="alert"></p>
   <div id="reply" aria-live="polite"></div>
+  <section id="ask" hidden>
+    <h2>Your last check</h2>
+    <p id="lastWhen"></p>
+    <ul id="last"></ul>
+    <form id="askForm">
+      <label for="q">Worried? Ask Matt</label>
+      <div class="row"><input id="q" autocomplete="off" maxlength="200" placeholder="Did I turn off the stove?"><button>Ask</button></div>
+    </form>
+    <button id="forget" class="link">Delete all my photos</button>
+  </section>
   <section id="bell" hidden>
     <h2>Let Matt nag you</h2>
     <div id="bellOff">
@@ -39,14 +49,6 @@
     <p id="bellSays" role="status"></p>
     <button id="unset" class="link" hidden>Cancel this alarm</button>
   </section>
-  <section id="ask" hidden>
-    <h2>Forgot something?</h2>
-    <form id="askForm">
-      <label for="q">Ask Matt what he saw</label>
-      <div class="row"><input id="q" autocomplete="off" maxlength="200" placeholder="Did I turn off the stove?"><button>Ask</button></div>
-    </form>
-    <button id="forget" class="link">Delete all my photos</button>
-  </section>
   <p class="small">Frames go to an AI model to be checked. Photos of what he finds are kept so he can remember, until you delete them. He can make mistakes, so look for yourself too.</p>
 </main>
 
@@ -54,7 +56,8 @@
   <video id="cam" playsinline muted></video>
   <p id="isSample" hidden>Sample room. Matt is really looking.</p>
   <ul id="items" aria-label="Things to check"></ul>
-  <div id="alarm" aria-hidden="true"><div class="bulbs" data-bulbs></div><div><span class="face" data-face="panic"></span><b>MATT ATTACK!</b><span id="what"></span></div><div class="bulbs low" data-bulbs></div></div>
+  <div id="view" aria-hidden="true"></div>
+  <div id="alarm" aria-hidden="true"><div class="bulbs" data-bulbs></div><div><span class="face" data-face="panic"></span><img class="shout" src="attack.svg" alt=""><span id="what"></span></div><div class="bulbs low" data-bulbs></div></div>
   <div class="floor">
     <div class="face" data-face></div>
     <p id="says" role="status"></p>
