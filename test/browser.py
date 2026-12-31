@@ -68,6 +68,16 @@ try:
         pg.fill("#q", "did I pack my shoes?"); pg.keyboard.press("Enter"); pg.wait_for_selector("#reply:has-text('You told me you packed your shoes')", timeout=8000); check("remembers the shoes", True)
         pg.set_viewport_size({"width": 1280, "height": 720}); pg.wait_for_timeout(200); pg.screenshot(path=shots / "5-desktop.png")
         pg.set_viewport_size({"width": 320, "height": 568}); check("no sideways scroll at 320px", pg.evaluate("document.documentElement.scrollWidth") <= 320)
+        # A lost answer (bad wifi) must not leave Matt waiting forever.
+        seen = []
+        def frame(r):
+            seen.append(r)
+            if len(seen) > 1: r.continue_()
+        pg.route("**/api/trips/*/frame", frame); pg.click("#start")
+        for _ in range(180):
+            if len(seen) > 2: break
+            pg.wait_for_timeout(100)
+        check(f"carries on after a lost answer ({len(seen)} looks, says: {pg.inner_text('#says')})", len(seen) > 2); pg.click("#stop")
         check("no console errors " + str(errs), not errs)
         # Closing Chromium can hang on the fake camera file, so leave without waiting for it.
         print('FAILED' if fails else 'ALL PASSED', flush=True)

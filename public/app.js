@@ -20,7 +20,7 @@ let run = null; // the walk in progress
 
 async function api(method, path, body) {
   let r;
-  try { r = await fetch('/api/' + path, { method, body }); } catch { throw new Error("Matt can't be reached. Check your connection."); }
+  try { r = await fetch('/api/' + path, { method, body, signal: AbortSignal.timeout(12_000) }); } catch { throw new Error("Matt can't be reached. Check your connection."); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(data.error || 'Something broke. Try again.'), { status: r.status });
   return data;
