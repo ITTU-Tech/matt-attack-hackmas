@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ITEMS, MODES, newTrip, applySightings, markDone, verdict, finishTrip, findItem, answer } from './lib/rules.js';
+import { ITEMS, MODES, newTrip, applySightings, markDone, skipItem, verdict, finishTrip } from './lib/rules.js';
+import { parse, reply, endText } from './lib/say.js';
+import { createBell } from './lib/bell.js';
+import { telegram } from './lib/telegram.js';
 import { createStore } from './lib/store.js';
 import { pickVision } from './lib/vision.js';
 
@@ -33,7 +36,7 @@ function visitor(req) {
   return ip.includes(':') && !ip.includes('.') ? ip.split('::')[0].split(':').slice(0, 4).join(':') : ip || null;
 }
 
-export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxDaily = 300, maxLooksEach = 100, maxTripsEach = 40, maxTrips = 1000 }) {
+export function createApp({ vision, store, bell = null, now = Date.now, maxFrames = 150, maxDaily = 300, maxLooksEach = 100, maxTripsEach = 40, maxTrips = 1000 }) {
   const busy = new Set();
   const today = () => new Date(now()).toISOString().slice(0, 10);
   const full = 'Matt has looked at enough rooms for today. Try again tomorrow.';
@@ -67,11 +70,26 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
     if (route === 'GET items') return send(200, { items: ITEMS, modes: MODES });
     if (route === 'GET latest') return send(200, { trip: await store.latest(home) });
     if (route === 'GET ask') return send(200, await (async () => {
-      const about = findItem((url.searchParams.get('q') ?? '').slice(0, 300));
-      const trip = about.item ? await store.latest(home, about.item) : null;
-      return { ...answer(trip, about), trip: trip?.id ?? null };
+      const about = parse(url.searchParams.get('q'));
+      const trips = new Map([[undefined, await store.latest(home)]]);
+      for (const t of about.topics) trips.set(t.item, await store.latest(home, t.item));
+      return reply(about, (item) => trips.get(item), { tz: url.searchParams.get('tz') ?? 'UTC', now: now() });
     })());
-    if (route === 'DELETE home') { await store.forget(home); return send(200, { ok: true }); }
+    if (route === 'DELETE home') { await store.forget(home); bell?.forget(home); return send(200, { ok: true }); }
+    // Fly's clock calls this from inside the Sprite. Calling it more often changes nothing: every message is sent once.
+    if (route === 'POST tick') { if (visitor(req)) throw new HttpError(404, 'Not found.'); await bell?.tick(); return send(200, { ok: true }); }
+    if (route === 'GET bell') {
+      if (bell && url.searchParams.has('wait')) { count(`ring ${visitor(req)}`, 2000); await bell.tick(); }
+      return send(200, { on: !!bell, ...bell?.state(home) });
+    }
+    if (what === 'bell' && bell && req.method === 'POST') {
+      count(`bell ${visitor(req)}`, 200);
+      if (id === 'pair') return send(200, await bell.pair(home));
+      if (id === 'off') return send(200, { on: true, ...bell.cancel(home) });
+      let wish;
+      try { wish = JSON.parse(await body(req, 1000)); } catch { throw new HttpError(400, 'Pick a time.'); }
+      return send(200, { on: true, ...bell.set(home, wish ?? {}) });
+    }
     if (route === 'POST trips') {
       const mode = url.searchParams.get('mode') ?? 'home';
       if (!Object.hasOwn(MODES, mode)) throw new HttpError(400, 'No such check.');
@@ -89,7 +107,7 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
       res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
       return res.end(jpeg);
     }
-    if (['frame', 'finish', 'done'].includes(action) && req.method === 'POST') {
+    if (['frame', 'finish', 'done', 'skip'].includes(action) && req.method === 'POST') {
       if (busy.has(id)) throw new HttpError(409, 'Matt is still looking at the last frame.');
       busy.add(id);
       try {
@@ -97,12 +115,13 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
         if (!trip) throw new HttpError(404, 'No such trip.');
         if (trip.finishedAt) throw new HttpError(409, 'This check is already finished.');
         if (action === 'finish') {
-          const v = verdict(trip);
-          if (v.go) { finishTrip(trip, now()); await store.save(home, trip); }
-          return send(200, { trip, verdict: v });
+          const v = finishTrip(trip, now(), url.searchParams.has('anyway'));
+          if (!trip.finishedAt) return send(200, { trip, verdict: v });
+          await store.save(home, trip);
+          return send(200, { trip, verdict: v, text: endText(trip) });
         }
-        if (action === 'done') {
-          if (!markDone(trip, file ?? '', now())) throw new HttpError(404, 'Nothing to tick off.');
+        if (action === 'done' || action === 'skip') {
+          if (!(action === 'done' ? markDone : skipItem)(trip, file ?? '', now())) throw new HttpError(404, 'Nothing to tick off.');
           await store.save(home, trip);
           return send(200, { trip, verdict: verdict(trip) });
         }
@@ -166,6 +185,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORT || 8080);
   const maxDaily = Number(process.env.MATT_DAILY || 300);
   if (!Number.isInteger(maxDaily) || maxDaily < 0) throw new Error('MATT_DAILY must be a whole number');
-  createApp({ maxDaily, vision: pickVision(), store: createStore(process.env.MATT_DATA || path.join(here, 'data')) })
+  const root = process.env.MATT_DATA || path.join(here, 'data');
+  const store = createStore(root);
+  // MATT_TELEGRAM is the Telegram connector's gateway address. Without it, Matt simply does not offer messages.
+  const bell = process.env.MATT_TELEGRAM ? createBell({ root, store, call: telegram(process.env.MATT_TELEGRAM), url: process.env.MATT_URL || `http://localhost:${port}` }) : null;
+  createApp({ maxDaily, vision: pickVision(), store, bell })
     .listen(port, () => console.log(`Matt is worrying at http://localhost:${port}`));
 }

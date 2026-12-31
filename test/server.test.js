@@ -36,10 +36,10 @@ test('a walk: panic, fix, skipped item, then go, then ask with photo', async (t)
   assert.equal((await call('POST', `/api/trips/${id}/finish`)).json.verdict.go, true);
   assert.equal((await frame()).status, 409);
   const a = (await call('GET', '/api/ask?q=' + encodeURIComponent('did I unplug the iron?'))).json;
-  assert.equal(a.kind, 'yes');
-  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photo}`)).type, 'image/jpeg');
+  assert.match(a.text, /^The iron was unplugged when you showed me today at/);
+  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photos[0].photo}`)).type, 'image/jpeg');
   // another visitor cannot see this home
-  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photo}`, undefined, { cookie: 'home=00000000-0000-4000-8000-000000000000' })).status, 404);
+  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photos[0].photo}`, undefined, { cookie: 'home=00000000-0000-4000-8000-000000000000' })).status, 404);
   assert.equal((await call('DELETE', '/api/home')).status, 200);
   assert.equal((await call('GET', '/api/latest')).json.trip, null);
 });
@@ -94,9 +94,9 @@ test('hotel: panic, tap, go, and the home check is still remembered', async (t) 
   for (const k of ['light', 'shoes']) assert.equal((await call('POST', `/api/trips/${id}/done/${k}`)).status, 200);
   assert.equal((await call('POST', `/api/trips/${id}/finish`)).json.verdict.go, true);
   const a = (await call('GET', '/api/ask?q=my+shoes')).json;
-  assert.equal(a.kind, 'packed');
-  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photo}`)).status, 200);
-  assert.equal((await call('GET', '/api/ask?q=stove')).json.kind, 'yes');
+  assert.match(a.text, /^You told me you packed your shoes/);
+  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photos[0].photo}`)).status, 200);
+  assert.equal((await call('GET', '/api/ask?q=stove')).json.text.startsWith('The stove was off'), true);
 });
 
 test('the daily limit survives a restart and starts again the next day', async () => {
@@ -144,4 +144,45 @@ test('a broken address is refused, not an error', async (t) => {
   const { app, call } = await start(async () => []);
   t.after(() => app.close());
   assert.equal((await call('GET', '/%')).status, 400);
+});
+
+test('you can say there is no such thing here, and leave anyway', async (t) => {
+  const { app, call } = await start(async () => see('stove', 'unsafe'));
+  t.after(() => app.close());
+  const id = (await call('POST', '/api/trips')).json.trip.id;
+  await call('POST', `/api/trips/${id}/frame`, JPEG);
+  assert.equal((await call('POST', `/api/trips/${id}/skip/iron`)).json.trip.items.iron.status, 'none');
+  for (const k of ['stove', 'door', 'cat', 'toString']) assert.equal((await call('POST', `/api/trips/${id}/skip/${k}`)).status, 404, k);
+  assert.equal((await call('POST', `/api/trips/${id}/finish`)).json.text, undefined);
+  const end = (await call('POST', `/api/trips/${id}/finish?anyway`)).json;
+  assert.equal(end.trip.cleared, false);
+  assert.match(end.text, /Still wrong: the stove is on\. Not checked: the window and the door\. You told me: no iron\./);
+  assert.equal((await call('POST', `/api/trips/${id}/finish?anyway`)).status, 409);
+});
+test('messages: off without a connector, and the clock cannot be rung from outside', async (t) => {
+  const plain = await start(async () => []);
+  t.after(() => plain.app.close());
+  assert.deepEqual((await plain.call('GET', '/api/bell')).json, { on: false });
+  assert.equal((await plain.call('POST', '/api/bell/pair')).status, 404);
+  let ticks = 0;
+  const bell = { tick: async () => { ticks++; }, state: () => ({ linked: false, at: null, daily: false }), set: () => { throw Object.assign(new Error('Pick a time in the next week.'), { status: 400 }); }, forget() {} };
+  const { app, call } = await start(async () => [], { bell });
+  t.after(() => app.close());
+  assert.equal((await call('POST', '/api/tick', undefined, { 'fly-client-ip': '1.2.3.4' })).status, 404);
+  assert.equal((await call('POST', '/api/tick')).status, 200);
+  assert.equal(ticks, 1);
+  for (const b of ['', 'x', '[]', 'null', '{}']) assert.equal((await call('POST', '/api/bell/set', b)).status, 400, b);
+});
+test('the Telegram connector gets plain requests, photos as files, and errors keep their number', async () => {
+  const { telegram } = await import('../lib/telegram.js');
+  const sent = [];
+  let answer = { ok: true, result: { id: 1 } };
+  const call = telegram('http://gateway/x/', async (url, o) => { sent.push([url, o]); return Response.json(answer, { status: answer.ok ? 200 : 403 }); });
+  assert.deepEqual(await call('sendMessage', { chat_id: 7, text: 'hi' }), { id: 1 });
+  assert.equal(sent[0][0], 'http://gateway/x/sendMessage');
+  await call('sendPhoto', { chat_id: 7, caption: 'c', photo: Buffer.from('abc') });
+  assert.equal(sent[1][1].body.get('caption'), 'c');
+  assert.equal(await sent[1][1].body.get('photo').text(), 'abc');
+  answer = { ok: false, description: 'blocked' };
+  await assert.rejects(call('sendMessage', {}), { status: 403 });
 });

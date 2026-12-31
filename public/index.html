@@ -10,6 +10,7 @@
 </head>
 <body data-screen="home" data-mood="calm">
 <main id="home" class="screen">
+  <div class="bulbs" data-bulbs></div>
   <div class="face hero" data-face></div>
   <h1>Matt Attack</h1>
   <fieldset id="modes">
@@ -22,23 +23,38 @@
   <button id="sample">Not leaving? Try a sample room</button>
   <label class="link">Use a video instead<input id="file" type="file" accept="video/*"></label>
   <p id="homeError" class="error" role="alert"></p>
+  <div id="reply" aria-live="polite"></div>
+  <section id="bell" hidden>
+    <h2>Let Matt nag you</h2>
+    <div id="bellOff">
+      <p>Matt can message you on Telegram when you are about to leave and he hasn't seen a thing.</p>
+      <button id="pair">Connect Telegram</button>
+      <a id="open" target="_blank" rel="noopener" hidden>Open Telegram and press Start</a>
+    </div>
+    <form id="bellForm" hidden>
+      <label for="at">I leave at</label>
+      <div class="row"><input id="at" type="time" required><button>Set</button></div>
+      <label class="tick"><input id="daily" type="checkbox"> Every day</label>
+    </form>
+    <p id="bellSays" role="status"></p>
+    <button id="unset" class="link" hidden>Cancel this alarm</button>
+  </section>
   <section id="ask" hidden>
     <h2>Forgot something?</h2>
     <form id="askForm">
-      <label for="q">Ask Matt about your last check</label>
+      <label for="q">Ask Matt what he saw</label>
       <div class="row"><input id="q" autocomplete="off" maxlength="200" placeholder="Did I turn off the stove?"><button>Ask</button></div>
     </form>
-    <div id="reply" aria-live="polite"></div>
     <button id="forget" class="link">Delete all my photos</button>
   </section>
-  <p class="small">Frames go to an AI model to be checked. Photos of what he finds are kept so he can remember. He can make mistakes, so look for yourself too.</p>
+  <p class="small">Frames go to an AI model to be checked. Photos of what he finds are kept so he can remember, until you delete them. He can make mistakes, so look for yourself too.</p>
 </main>
 
 <main id="walk" class="screen">
   <video id="cam" playsinline muted></video>
   <p id="isSample" hidden>Sample room. Matt is really looking.</p>
   <ul id="items" aria-label="Things to check"></ul>
-  <div id="alarm" aria-hidden="true"><div><img src="matt-panic.webp" alt=""><b>MATT ATTACK!</b><span id="what"></span></div></div>
+  <div id="alarm" aria-hidden="true"><div class="bulbs" data-bulbs></div><div><span class="face" data-face="panic"></span><b>MATT ATTACK!</b><span id="what"></span></div><div class="bulbs low" data-bulbs></div></div>
   <div class="floor">
     <div class="face" data-face></div>
     <p id="says" role="status"></p>

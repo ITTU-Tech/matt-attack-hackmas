@@ -11,13 +11,17 @@ def clip(path, *codec):
 clip(vid, "-q:v", "4")
 clip(mp4, "-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-threads", "4", "-g", "5", "-b:v", "1M")
 js = """
-import { createApp } from './server.js'; import { createStore } from './lib/store.js';
+import { createApp } from './server.js'; import { createStore } from './lib/store.js'; import { createBell } from './lib/bell.js';
+const store=createStore(process.argv[1]); let code='';
+// A pretend Telegram: the person presses Start as soon as the page asks for a code.
+const bell=createBell({root:process.argv[1],store,url:'http://127.0.0.1:8123',call:async(m)=>m==='getMe'?{username:'MattTestBot'}:m==='getUpdates'?(code?[{update_id:1,message:{chat:{id:5,type:'private'},text:'/start '+code}}]:[]):{}});
+const pair=bell.pair; bell.pair=async(h)=>{const r=await pair(h); code=r.url.split('=')[1]; return r;};
 const s=(item,state)=>[{item,state,note:'test'}];
 const full=[s('stove','safe'),s('stove','safe'),s('iron','unsafe'),s('iron','safe'),s('iron','safe'),s('door','safe'),s('door','safe')];
 const late=[s('window','safe'),s('window','safe')];
 const hotel0=[[...s('light','unsafe'),{item:'things',state:'unsafe',note:'t',things:['shoes','passport']}],s('ac','safe'),s('ac','safe')];
 let hotel=[...hotel0]; let q=[...full], windowOk=false; 
-const app=createApp({store:createStore(process.argv[1]),vision:async(_,mode)=>{await new Promise(r=>setTimeout(r,250));
+const app=createApp({store,bell,vision:async(_,mode)=>{await new Promise(r=>setTimeout(r,250));
  if(mode==='hotel') return hotel.shift()??[];
  if(q.length) return q.shift(); if(windowOk&&late.length) return late.shift(); return [];}});
 process.stdin.on('data',()=>{if(windowOk) hotel=[hotel0[0]]; windowOk=true});
@@ -43,28 +47,34 @@ try:
         check("says iron is plugged in: " + said, "iron is still plugged in" in said)
         pg.wait_for_selector("li[data-item=door].ok", timeout=15000); pg.wait_for_timeout(1300); pg.screenshot(path=shots / "3-walk.png")
         check("iron fixed", pg.locator("li[data-item=iron].ok").count() == 1)
-        pg.click("#leave"); pg.wait_for_selector("#says:has-text('skipped the window')", timeout=8000)
-        check("stops me for the skipped window", True)
+        pg.click("#leave"); pg.wait_for_selector("#says:has-text('shown me the window')", timeout=8000)
+        check("stops me for the skipped window, without the red alarm", pg.locator("#alarm.on").count() == 0)
+        check("offers a way out", pg.locator("#todo button").all_inner_texts() == ["No window here", "Leave anyway"]); pg.screenshot(path=shots / "3b-ways-out.png")
         srv.stdin.write(b"x"); srv.stdin.flush()
         pg.wait_for_selector("li[data-item=window].ok", timeout=15000)
         pg.click("#leave"); pg.wait_for_selector("body[data-screen=home]", timeout=8000)
-        check("lets me go", "Go!" in pg.inner_text("#reply"))
+        check("lets me go: " + pg.inner_text("#reply"), pg.inner_text("#reply").startswith("Phew. Go. I saw: stove off")); pg.screenshot(path=shots / "3c-done.png")
+        pg.click("#pair"); pg.wait_for_selector("#bellForm:visible", timeout=8000); pg.fill("#at", "23:58"); pg.check("#daily"); pg.click("#bellForm button")
+        pg.wait_for_selector("#bellSays:has-text('Every day at 23:58')", timeout=8000); check("Matt can be told when you leave", not pg.locator("#open").is_visible()); pg.screenshot(path=shots / "3d-bell.png", full_page=True)
+        pg.click("#unset"); pg.wait_for_selector("#bellSays:has-text('When do you leave?')", timeout=8000); check("the alarm can be cancelled", not pg.locator("#unset").is_visible())
         pg.fill("#q", "did I turn off the stove?"); pg.keyboard.press("Enter")
         pg.wait_for_selector("#reply img"); pg.wait_for_timeout(400)
-        check("answers with a photo", pg.evaluate("document.querySelector('#reply img').naturalWidth") > 0 and "Yes" in pg.inner_text("#reply"))
+        check("answers with a photo", pg.evaluate("document.querySelector('#reply img').naturalWidth") > 0 and pg.inner_text("#reply").startswith("The stove was off when you showed me today at"))
         pg.screenshot(path=shots / "4-ask.png", full_page=True)
         pg.set_input_files("#file", str(mp4)); pg.wait_for_selector("body[data-screen=walk]")
-        pg.wait_for_selector("#says:has-text('skipped')", timeout=30000)
+        pg.wait_for_selector("#todo button:has-text('Leave anyway')", timeout=30000)
         check("a video file is walked to the end", True)
-        pg.click("#stop"); pg.click("#modes label:has-text('Hotel')"); pg.screenshot(path=shots / "6-hotel-home.png")
+        pg.click("#todo button:has-text('No iron here')"); pg.wait_for_selector("li[data-item=iron].none", timeout=8000)
+        pg.click("#todo button:has-text('Leave anyway')"); pg.wait_for_selector("body[data-screen=home]", timeout=8000); said = pg.inner_text("#reply")
+        check("leave anyway: " + said, said.startswith("OK, you are leaving anyway. Not checked:") and "You told me: no iron." in said); pg.click("#modes label:has-text('Hotel')"); pg.screenshot(path=shots / "6-hotel-home.png")
         check("hotel mode changes the button", pg.inner_text("#start") == "Check my room")
         pg.click("#start"); pg.wait_for_selector("#alarm.on", timeout=15000); said = pg.inner_text("#says"); pg.screenshot(path=shots / "7-hotel-panic.png")
         check("names what you forgot: " + said, "lights are still on" in said and "Your shoes! Your passport!" in said)
         pg.wait_for_selector("li[data-item=ac].ok", timeout=15000); pg.wait_for_selector("#alarm.on", state="detached", timeout=8000); pg.screenshot(path=shots / "8-hotel-walk.png")
-        pg.click("#leave"); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=8000); check("hotel leave is stopped: " + pg.inner_text("#says"), "the lights, your shoes and your passport" in pg.inner_text("#says"))
+        pg.click("#leave"); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=8000); check("hotel leave is stopped: " + pg.inner_text("#says"), "The lights are still on! Your shoes! Your passport!" in pg.inner_text("#says")); check("the red screen says why", "lights are still on" in pg.inner_text("#what"))
         for t in ("I turned the lights off", "I packed my shoes", "I packed my passport"):
             pg.click(f"#todo button:has-text('{t}')"); pg.wait_for_selector(f"#todo button:has-text('{t}')", state="detached", timeout=8000)
-        pg.click("#leave"); pg.wait_for_selector("body[data-screen=home]", timeout=8000); check("hotel lets me go after the taps", "Go!" in pg.inner_text("#reply"))
+        pg.click("#leave"); pg.wait_for_selector("body[data-screen=home]", timeout=8000); check("hotel lets me go after the taps", "Phew. Go." in pg.inner_text("#reply"))
         pg.fill("#q", "did I pack my shoes?"); pg.keyboard.press("Enter"); pg.wait_for_selector("#reply:has-text('You told me you packed your shoes')", timeout=8000); check("remembers the shoes", True)
         pg.set_viewport_size({"width": 1280, "height": 720}); pg.wait_for_timeout(200); pg.screenshot(path=shots / "5-desktop.png")
         pg.set_viewport_size({"width": 320, "height": 568}); check("no sideways scroll at 320px", pg.evaluate("document.documentElement.scrollWidth") <= 320)
@@ -81,7 +91,7 @@ try:
         check('the tap does not load the clip again', len(gets) == 1)
         check('sample is labelled', pg.locator('#isSample').is_visible()); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=20000); pg.wait_for_timeout(2300); pg.screenshot(path=shots / '9-sample.png')
         for _ in range(3): n = pg.locator('#todo button').count(); pg.locator('#todo button').first.click(); pg.wait_for_function('n => document.querySelectorAll("#todo button").length < n', arg=n, timeout=8000)
-        pg.click('#leave'); pg.wait_for_selector("#says:has-text('press Stop')", timeout=8000); check('sample end tells what to do', True); pg.click('#stop'); pg.screenshot(path=shots / '10-home.png', full_page=True)
+        pg.click('#leave'); pg.wait_for_selector("#says:has-text('pick a button')", timeout=8000); check('sample end tells what to do', True); pg.click("#todo button:has-text('No AC here')"); pg.wait_for_selector('li[data-item=ac].none', timeout=8000); pg.click('#leave'); pg.wait_for_selector('body[data-screen=home]', timeout=8000); check('the sample can be finished', 'You told me: no AC' in pg.inner_text('#reply')); pg.screenshot(path=shots / '10-home.png', full_page=True)
         pg.click('#start'); check('a real check is not labelled sample', pg.locator('#walk').count() == 1 and (pg.wait_for_selector('body[data-screen=walk]') and not pg.locator('#isSample').is_visible())); pg.click('#stop')
         # The early load fails (bad wifi): say nothing, and the tap tries again.
         known = len(errs); gets.clear()

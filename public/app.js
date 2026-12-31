@@ -1,19 +1,22 @@
 const $ = (id) => document.getElementById(id);
+// Two pictures per face: the second one has the other half of his fairy lights on.
 for (const el of document.querySelectorAll('[data-face]')) {
-  el.append(...['calm', 'worried', 'panic'].map((m) => Object.assign(new Image(), { src: `matt-${m}.webp`, className: m, alt: '' })));
+  const pic = (m, more = '') => Object.assign(new Image(), { src: `matt-${m}${more && '-2'}.webp`, className: `${m} ${more}`, alt: '' });
+  el.append(...(el.dataset.face ? [el.dataset.face] : ['calm', 'worried', 'panic']).flatMap((m) => [pic(m), pic(m, 'blink')]));
 }
+for (const el of document.querySelectorAll('[data-bulbs]')) el.append(...Array.from({ length: 40 }, () => document.createElement('i')));
 
-const WORD = { unseen: 'not seen', checking: 'looking', unsure: 'closer', unsafe: 'fix it', ok: 'fine' };
+const WORD = { unseen: 'not seen', checking: 'looking', unsure: 'show again', unsafe: 'fix it', ok: 'fine', none: 'none here' };
 let ITEMS = {};
 let mode = 'home';
 const TEXT = {
   home: { lead: "Show Matt your stove, iron, window and door before you leave. He panics, so you don't have to.", start: 'Check my home', hint: 'Did I turn off the stove?' },
   hotel: { lead: "Show Matt your room before you check out. He spots the shoes, the charger and the lights you forgot.", start: 'Check my room', hint: 'Did I pack my shoes?' },
 };
-const THING = { papers: 'papers', other: 'stuff' };
+const THING = { other: 'stuff' };
 const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
-const yoursEach = (kinds) => kinds.map((k) => `your ${THING[k] ?? k}`);
-const yours = (kinds) => list(yoursEach(kinds));
+const nameOf = (k) => (k === 'things' ? 'bed, desk and floor' : ITEMS[k].label === 'AC' ? 'AC' : ITEMS[k].label.toLowerCase());
+const fixed = (s) => s === 'ok' || s === 'none';
 const shout = (kinds) => kinds.map((k) => `Your ${THING[k] ?? k}!`).join(' ');
 const stillOut = (trip) => Object.entries(trip.items.things?.found ?? {}).filter(([, f]) => !f.packedAt).map(([k]) => k);
 let run = null; // the walk in progress
@@ -26,13 +29,49 @@ async function api(method, path, body) {
   return data;
 }
 const mood = (m) => (document.body.dataset.mood = m);
-function say(text, aloud = true) {
+let voice;
+function say(text, aloud = true, after = 0) {
   $('says').textContent = text;
   if (!aloud || !window.speechSynthesis) return;
+  clearTimeout(voice);
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   Object.assign(u, { lang: 'en-US', pitch: 0.8, rate: 1.1 });
-  speechSynthesis.speak(u);
+  voice = setTimeout(() => speechSynthesis.speak(u), after);
+}
+// The alarm: "Jingle Bells" (1857), played badly by two buzzers. Browsers allow sound only after a tap, so the first tap opens it.
+let sound = null;
+const openSound = () => { try { sound ??= new AudioContext(); sound.resume(); } catch { /* no sound here: he still shouts and shakes */ } };
+let playing = [];
+const hush = () => { for (const o of playing.splice(0)) o.stop(); };
+const TUNE = [[659, 1], [659, 1], [659, 2], [659, 1], [659, 1], [659, 2], [659, 1], [784, 1], [523, 1], [587, 1], [659, 3]];
+const TUNE_MS = 1500;
+function jingle() {
+  if (sound?.state !== 'running') return 0;
+  hush();
+  const beat = TUNE_MS / 1000 / TUNE.reduce((n, [, b]) => n + b, 0);
+  const out = sound.createGain();
+  const press = sound.createDynamicsCompressor();
+  out.gain.value = 0.55;
+  out.connect(press).connect(sound.destination);
+  for (const [type, tune] of [['square', 1], ['sawtooth', 2.03]]) {
+    const o = sound.createOscillator();
+    const g = sound.createGain();
+    o.type = type;
+    let t = sound.currentTime + 0.02;
+    g.gain.setValueAtTime(0, t);
+    for (const [hz, b] of TUNE) {
+      o.frequency.setValueAtTime(hz * tune, t);
+      g.gain.setValueAtTime(type === 'square' ? 1 : 0.5, t);
+      g.gain.setValueAtTime(0, t + b * beat - 0.02);
+      t += b * beat;
+    }
+    o.connect(g).connect(out);
+    o.start();
+    o.stop(t);
+    playing.push(o);
+  }
+  return TUNE_MS;
 }
 function show(name) { document.body.dataset.screen = name; }
 function drawItems(trip) {
@@ -45,18 +84,22 @@ function drawItems(trip) {
     li.append(i.label, Object.assign(document.createElement('small'), { textContent: s === 'ok' ? i.ok : WORD[s] }));
     return li;
   }));
-  const tap = (key, text) => Object.assign(document.createElement('button'), { textContent: text, onclick: () => done(key) });
+  const tap = (key, text, how) => Object.assign(document.createElement('button'), { textContent: text, onclick: () => done(key, how) });
   $('todo').replaceChildren(
     ...(trip.items.light?.status === 'unsafe' ? [tap('light', ITEMS.light.done)] : []),
     ...stillOut(trip).map((k) => tap(k, `I packed my ${THING[k] ?? k}`)),
+    // After the first "I'm leaving", everything still open gets a way out.
+    ...(run?.asked ? Object.keys(trip.items).filter((k) => ITEMS[k].none && ['unseen', 'unsure', 'checking'].includes(trip.items[k].status)).map((k) => tap(k, ITEMS[k].none, 'skip')) : []),
+    ...(run?.asked && !Object.values(trip.items).every((i) => fixed(i.status)) ? [Object.assign(document.createElement('button'), { textContent: 'Leave anyway', className: 'plain', onclick: () => leave(true) })] : []),
   );
 }
 function restMood(trip) {
   const st = Object.values(trip.items).map((i) => i.status);
-  mood(st.includes('unsafe') ? 'worried' : st.every((s) => s === 'ok') ? 'calm' : 'worried');
+  mood(st.includes('unsafe') ? 'worried' : st.every(fixed) ? 'calm' : 'worried');
 }
 let alarmTimer;
-function alarm(what = '') {
+function alarm(what) {
+  jingle();
   clearTimeout(alarmTimer);
   $('what').textContent = what;
   $('alarm').classList.add('on');
@@ -67,7 +110,8 @@ function alarm(what = '') {
 function next(trip) {
   const open = (...st) => Object.keys(trip.items).find((k) => st.includes(trip.items[k].status));
   const k = open('unseen', 'unsure', 'checking') ?? open('unsafe');
-  return k ? (trip.items[k].status === 'unsafe' && ITEMS[k].fix) || ITEMS[k].ask : "That's everything. You can go.";
+  if (!k) return 'That is everything on my list. Tap "I\'m leaving".';
+  return (trip.items[k].status === 'unsafe' && ITEMS[k].fix) || (trip.items[k].status === 'unsure' && trip.items[k].need) || ITEMS[k].ask;
 }
 function react(res) {
   run.trip = res.trip;
@@ -75,15 +119,15 @@ function react(res) {
   const pick = (t) => res.events.find((e) => e.type === t);
   let e;
   const bad = res.events.filter((e) => e.type === 'panic').map((e) => (e.kinds ? shout(e.kinds) : ITEMS[e.item].panic));
-  if (bad.length) { alarm(bad.join(' ')); return say(`Wait! ${bad.join(' ')}`); }
+  if (bad.length) { alarm(bad.join(' ')); return say(`Wait! ${bad.join(' ')}`, true, sound ? TUNE_MS : 0); }
   restMood(res.trip);
   if ((e = pick('fixed'))) return say(`Phew. ${ITEMS[e.item].label} fixed. ${next(res.trip)}`);
   if ((e = pick('ok'))) return say(`${ITEMS[e.item].label}: ${ITEMS[e.item].ok}. ${next(res.trip)}`);
-  if ((e = pick('closer'))) return say(`I can't tell. Show me the ${ITEMS[e.item].label.toLowerCase()} closer.`);
+  if ((e = pick('closer'))) return say(`I can't tell yet. ${e.need || `Show me the ${nameOf(e.item)} closer.`}`);
 }
 
 // Your word that a lamp is off or a thing is packed. Waits for the look in progress, which was taken before the tap.
-async function done(key) {
+async function done(key, how = 'done') {
   const me = run;
   if (!me || me.leaving) return;
   me.leaving = true;
@@ -91,11 +135,11 @@ async function done(key) {
   try {
     await me.pending?.catch(() => {});
     if (run !== me) return;
-    const { trip } = await api('POST', `trips/${me.trip.id}/done/${key}`);
+    const { trip } = await api('POST', `trips/${me.trip.id}/${how}/${key}`);
     if (run !== me) return;
     me.trip = trip;
     restMood(trip);
-    say(`Phew. ${next(trip)}`);
+    say(`${how === 'skip' ? 'If you say so.' : 'Phew.'} ${next(trip)}`);
   } catch (e) { say(e.message, false); } finally { me.leaving = false; if (run === me) drawItems(me.trip); }
 }
 
@@ -155,6 +199,8 @@ async function step(me) {
 }
 
 async function begin(openSource, sample = false) {
+  openSound();
+  $('reply').textContent = '';
   $('homeError').textContent = '';
   $('start').disabled = $('sample').disabled = true;
   const v = $('cam');
@@ -200,41 +246,50 @@ function end() {
   const me = run;
   run = null;
   clearTimeout(alarmTimer);
+  hush();
   $('alarm').classList.remove('on');
   me?.close?.();
   me?.lock?.release?.();
   show('home');
   refresh();
 }
-async function leave() {
+async function leave(anyway = false) {
   const me = run;
   if (!me || me.leaving) return;
   me.leaving = true;
   $('leave').disabled = true;
+  for (const b of $('todo').children) b.disabled = true;
+  if (me.pending) say('One second. I am still looking at the last picture.', false);
   try {
     await me.pending?.catch(() => {});
-    const { trip, verdict: v } = await api('POST', `trips/${me.trip.id}/finish`);
+    const { trip, verdict: v, text } = await api('POST', `trips/${me.trip.id}/finish${anyway ? '?anyway' : ''}`);
     if (run !== me) return;
     me.trip = trip;
-    drawItems(trip);
-    const names = (ks) => list(ks.flatMap((k) => (k !== 'things' ? `the ${ITEMS[k].label === 'AC' ? 'AC' : ITEMS[k].label.toLowerCase()}` : ks === v.unsafe ? yoursEach(stillOut(trip)) : 'the bed, desk and floor')));
-    if (v.go) {
+    if (text) {
       end();
-      mood('calm');
-      say('Phew. Go. I will remember for you.');
-      $('reply').textContent = 'Phew. Everything you showed me looked fine. Go!';
-    } else {
-      alarm(v.unsafe.includes('things') ? shout(stillOut(trip)) : '');
-      say(v.unsafe.length ? (trip.mode === 'hotel' ? `Not yet! Look after ${names(v.unsafe)}.` : `Not yet! Fix ${names(v.unsafe)} and show me again.`)
-        : me.sample && v.skipped.length ? `Wait! You skipped ${names(v.skipped)}. This sample never shows it, so press Stop and ask me about your shoes.`
-        : v.skipped.length ? `Wait! You skipped ${names(v.skipped)}.` : `Wait! I need a better look at ${names(v.unclear)}.`);
+      mood(trip.cleared ? 'calm' : 'worried');
+      $('homeError').after($('reply'));
+      $('reply').textContent = text;
+      $('reply').scrollIntoView({ block: 'nearest' });
+      return say(trip.cleared ? 'Phew. Go. I will remember for you.' : 'OK. Go. I will worry for both of us.');
     }
-  } catch (e) { say(e.message, false); } finally { me.leaving = false; $('leave').disabled = false; }
+    me.asked = true;
+    drawItems(trip);
+    const wrong = v.unsafe.map((k) => (k === 'things' ? shout(stillOut(trip)) : ITEMS[k].panic)).join(' ');
+    const need = v.unclear.map((k) => trip.items[k].need).filter(Boolean);
+    const open = [
+      v.unclear.length && `I need a better look at the ${list(v.unclear.map(nameOf))}. ${need.join(' ')}`.trim(),
+      v.skipped.length && `You haven't shown me the ${list(v.skipped.map(nameOf))}.`,
+    ].filter(Boolean).join(' ');
+    // The red alarm is only for something he saw go wrong, and it always says what.
+    if (wrong) alarm(wrong); else restMood(trip);
+    say(`${wrong ? `Not yet! ${wrong}` : 'Wait.'} ${open}${me.sample && !wrong ? ' This sample never shows it, so pick a button.' : ''}`.trim(), true, wrong && sound ? TUNE_MS : 0);
+  } catch (e) { say(e.message, false); } finally { me.leaving = false; $('leave').disabled = false; if (run === me) for (const b of $('todo').children) b.disabled = false; }
 }
 async function refresh() {
   try { const { trip } = await api('GET', 'latest'); $('ask').hidden = !trip || !trip.frames; } catch { /* the start button will show the problem */ }
 }
-const when = (ms) => new Date(ms).toLocaleString([], { weekday: 'long', hour: '2-digit', minute: '2-digit' });
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 function setMode(m) {
   mode = TEXT[m] ? m : 'home';
@@ -265,39 +320,65 @@ $('sample').onclick = async () => {
 };
 $('file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) begin(fromFile(f)); };
 $('stop').onclick = () => { window.speechSynthesis?.cancel(); end(); mood('calm'); };
-$('leave').onclick = leave;
+$('leave').onclick = () => leave();
 $('askForm').onsubmit = async (e) => {
   e.preventDefault();
   const q = $('q').value.trim();
   if (!q) return $('q').focus();
   try {
-    const a = await api('GET', 'ask?q=' + encodeURIComponent(q));
-    const i = ITEMS[a.item];
-    const name = i?.label === 'AC' ? 'AC' : i?.label.toLowerCase();
-    const it = a.thing ? `your ${THING[a.thing] ?? a.thing}` : name;
-    const was = a.item === 'light' ? 'were' : 'was';
-    const text = {
-      yes: () => `Yes. ${a.item === 'things' ? 'I saw nothing left behind' : `The ${name} ${was} ${i.ok}`} when you showed me on ${when(a.seenAt)}.`,
-      no: () => `No! ${i.panic} That's the last thing I saw, on ${when(a.seenAt)}.`,
-      left: () => `Not that I know. I saw ${yours(a.things)} still out on ${when(a.seenAt)}.`,
-      packed: () => `You told me you packed ${it} on ${when(a.seenAt)}.`,
-      nothere: () => `I didn't see ${it} in what you showed me.`,
-      told: () => (a.item === 'light' ? `You told me the lights were off on ${when(a.seenAt)}.` : `You told me everything was packed on ${when(a.seenAt)}.`),
-      notseen: () => (a.item === 'things' ? 'You never showed me the bed, the desk or the floor.' : `You never showed me the ${name}.`),
-      unclear: () => `I never got a clear look at the ${name}.`,
-      notrip: () => "You haven't shown me that yet.",
-      unknown: () => 'I only know what I check: stove, iron, window and door at home, and AC, lights and your things in a hotel.',
-    }[a.kind]();
-    $('reply').replaceChildren(text);
-    if (a.photo) $('reply').append(Object.assign(new Image(), { src: `/api/trips/${a.trip}/photo/${a.photo}`, alt: `Your photo of ${a.thing ? it : `the ${name}`}` }));
-    mood(a.kind === 'yes' ? 'calm' : 'worried');
+    $('askForm').after($('reply'));
+    const a = await api('GET', `ask?${new URLSearchParams({ q, tz })}`);
+    $('reply').replaceChildren(a.text, ...a.photos.map((p) => Object.assign(new Image(), { src: `/api/trips/${p.trip}/photo/${p.photo}`, alt: p.alt })));
+    $('reply').scrollIntoView({ block: 'nearest' });
+    mood(a.worried ? 'worried' : 'calm');
   } catch (err) { $('reply').textContent = err.message; }
 };
 $('forget').onclick = async () => {
   if (!confirm('Delete every check and photo Matt has saved? This cannot be undone.')) return;
-  try { await api('DELETE', 'home'); $('reply').textContent = ''; refresh(); } catch (e) { $('reply').textContent = e.message; }
+  try { await api('DELETE', 'home'); $('reply').textContent = 'Deleted. I remember nothing.'; mood('calm'); refresh(); refreshBell(); } catch (e) { $('reply').textContent = e.message; }
 };
-try { ITEMS = (await api('GET', 'items')).items; refresh(); } catch (e) { $('homeError').textContent = e.message; }
+// "Tell me when you leave": the alarm that makes Matt act on his own.
+function drawBell(b) {
+  $('bell').hidden = !b.on;
+  $('bellOff').hidden = !!b.linked;
+  $('bellForm').hidden = !b.linked;
+  $('unset').hidden = !b.at;
+  if (b.linked) $('open').hidden = !($('pair').hidden = false);
+  if (!b.linked) return ($('bellSays').textContent = '');
+  const d = b.at && new Date(b.at);
+  const time = d && `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (time) { $('at').value = time; $('daily').checked = b.daily; }
+  $('bellSays').textContent = time ? `${b.daily ? 'Every day' : d.toDateString() === new Date().toDateString() ? 'Today' : 'Tomorrow'} at ${time}. If your check isn't done by then, I will message you.` : 'Connected. When do you leave?';
+}
+const refreshBell = async () => { try { drawBell(await api('GET', 'bell')); } catch { /* the rest of the page works without it */ } };
+$('pair').onclick = async () => {
+  $('pair').disabled = true;
+  try {
+    const { url } = await api('POST', 'bell/pair');
+    $('open').href = url;
+    $('open').hidden = false;
+    $('pair').hidden = true;
+    for (let i = 0; i < 100; i++) {
+      await wait(2500);
+      if (document.hidden) continue;
+      const b = await api('GET', 'bell?wait').catch(() => null);
+      if (b?.linked) return drawBell(b);
+    }
+    $('open').hidden = true;
+    $('pair').hidden = false;
+  } catch (e) { $('bellSays').textContent = e.message; } finally { $('pair').disabled = false; }
+};
+$('bellForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const [h, m] = $('at').value.split(':').map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  if (d <= new Date()) d.setDate(d.getDate() + 1);
+  try { drawBell(await api('POST', 'bell/set', JSON.stringify({ at: d.getTime(), daily: $('daily').checked, tz, mode }))); } catch (err) { $('bellSays').textContent = err.message; }
+};
+$('unset').onclick = async () => { try { drawBell(await api('POST', 'bell/off')); } catch (err) { $('bellSays').textContent = err.message; } };
+
+try { ITEMS = (await api('GET', 'items')).items; refresh(); refreshBell(); } catch (e) { $('homeError').textContent = e.message; }
 // Matt's own pictures come first, so the clip waits for them.
 if (document.readyState !== 'complete') await new Promise((done) => addEventListener('load', done, { once: true }));
 if (!navigator.connection?.saveData) loadClip().catch(() => {});

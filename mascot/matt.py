@@ -8,6 +8,7 @@ moods = sys.argv[sys.argv.index('--') + 5:] or ['calm', 'worried', 'panic']
 size, samples, count = int(size), int(samples), int(count)
 here = os.path.dirname(os.path.abspath(__file__))
 C = dict(W=1.05, H=.90, r=.36, cz=1.12, thick=.13, eye=(.365, .355, -.08), pup=.27, mouth=-.53, cheek=(.77, -.43), limbs=.5)
+H0 = C['H']
 
 def surf(mood, x, z):
     W, H = C['W'], C['H']; X, Z, top = np.abs(x) / W, z / H, np.clip(z / H, 0, 1)
@@ -119,6 +120,10 @@ def build(n):
         elif n == 'worried': h = P(.47 * s, -.50, -.30); mid = a + Vector((.13 * s, -.30, -.16))
         else: h = a + Vector((.27 * s, -.10, .60 if s > 0 else .52)); mid = a + Vector((.25 * s, -.05, .12))
         tube([a, mid or (a + h) / 2 + Vector((.05 * s, 0, .03)), h], .062, rubber)
+        elbow = mid or (a + h) / 2 + Vector((.05 * s, 0, .03)); sleeve = [mat('s1', RED, .95, Sheen_Weight=.6), mat('s2', WHITE, .95, Sheen_Weight=.6), mat('s3', GREEN, .95, Sheen_Weight=.6)]
+        for i in range(9):
+            t = i / 9.6; p = a * (1 - t)**2 + elbow * 2 * t * (1 - t) + h * t**2 if mid is None else (a.lerp(elbow, t * 2) if t < .5 else elbow.lerp(h, t * 2 - 1))
+            ball(p, (.105, .105, .105), sleeve[[0, 1, 2, 1][i % 4]])
         ball(h, (.135, .115, .145), red); up = n != 'calm'
         ball(h + Vector((-.10 * s, -.04, .07 if not up else .05)), (.05, .05, .08), red, (0, -.7 * s, 0))
         l = P(.42 * s, -H + .03, .06); foot = Vector((l.x + (.03 if n != 'worried' else -.06) * s, l.y - .03, .10)); tube([l, foot], .075, rubber); ball(foot + Vector((.02 * s, -.10, 0)), (.18, .25, .12), red)
@@ -128,6 +133,74 @@ def build(n):
             t = min(1, max(0, vert.co.z)); vert.co.x *= (1 - t)**.6; vert.co.y *= (1 - t)**.6; vert.co.z += t * .9
         o.scale = (rr, rr, rr)
 
+# The ugly sweater: one mesh of many small stitches, each a stretched ball with its own colour.
+RED, GREEN, WHITE, GOLD = (.66, .015, .02), (.01, .24, .05), (.92, .88, .78), (.95, .50, .03)
+def knit(pos, along, front, length, width, colors):
+    """Two slanted balls per stitch make the V of real knitting."""
+    pos, along, front = (np.asarray(q, float) for q in (pos, along, front))
+    unit = lambda q: q / np.maximum(np.linalg.norm(q, axis=-1, keepdims=True), 1e-9)
+    along, front = unit(along), unit(front); side = unit(np.cross(along, front))
+    A, B = 8, 5; ball_v = np.array([(math.sin(math.pi * i / B) * math.cos(2 * math.pi * j / A), math.sin(math.pi * i / B) * math.sin(2 * math.pi * j / A), math.cos(math.pi * i / B)) for i in range(B + 1) for j in range(A)])
+    ball_f = [(i * A + j, i * A + (j + 1) % A, (i + 1) * A + (j + 1) % A, (i + 1) * A + j) for i in range(B) for j in range(A)]
+    vs, fs, cs = [], [], []
+    for lean in (-1, 1):
+        ax = unit(along + side * .75 * lean); bx = unit(np.cross(front, ax)); c = pos + side * width * .27 * lean
+        v = c[:, None] + ball_v[None, :, 2:3] * ax[:, None] * length * .66 + ball_v[None, :, 0:1] * bx[:, None] * width * .27 + ball_v[None, :, 1:2] * front[:, None] * width * .30
+        fs.append(np.asarray(ball_f)[None] + (np.arange(len(pos))[:, None, None] * len(ball_v)) + len(vs) * len(pos) * len(ball_v)); vs.append(v.reshape(-1, 3)); cs.append(np.repeat(colors, len(ball_v), 0))
+    wool = mat('wool', (.5, .1, .1), .95, attr=True, Sheen_Weight=.6)
+    o = mesh('knit', np.concatenate(vs).tolist(), np.concatenate(fs).reshape(-1, 4).tolist(), wool); col = np.ones((len(o.data.vertices), 4)); col[:, :3] = np.concatenate(cs)
+    o.data.color_attributes.new('tint', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', col.ravel())
+
+def rim(o, count):
+    """Points around the mat, o outside its edge, the same number on every row."""
+    w, h, r = C['W'] + o, C['H'] + o, C['r'] + o; quarter = r * math.pi / 2; sides = [2 * (h - r), quarter, 2 * (w - r), quarter] * 2; total = sum(sides)
+    x, z = np.empty(count), np.empty(count)
+    for i in range(count):
+        t = total * i / count; k = 0
+        while t > sides[k]: t -= sides[k]; k += 1
+        a = t / r if k % 2 else 0
+        x[i], z[i] = [(w, -(h - r) + t), (w - r + r * math.cos(a), h - r + r * math.sin(a)), (w - r - t, h), (-(w - r) - r * math.sin(a), h - r + r * math.cos(a)),
+                      (-w, h - r - t), (-(w - r) - r * math.cos(a), -(h - r) - r * math.sin(a)), (-(w - r) + t, -h), (w - r + r * math.sin(a), -(h - r) - r * math.cos(a))][k]
+    return x, z
+
+def dress(n):
+    P = lambda x, z, d: Vector(bend(n, x, z, d).tolist()); N, rows = 96, 9
+    pos, along, front, cols = [], [], [], []
+    ring = lambda ph: rim(.035 + .115 * math.cos(ph), N)
+    at = lambda ph: bend(n, *ring(ph), -.035 - .125 * math.sin(ph))
+    pattern = ['RRRRRRRR', 'RWRRRWRR', 'GGWGGGWG', 'GWGWGWGW', 'WWWGWWWG', 'GWGWGWGW', 'GGWGGGWG', 'RRRWRRRW', 'RRRRRRRR']
+    paint = {'R': RED, 'G': GREEN, 'W': WHITE, 'Y': GOLD}
+    for j in range(rows):
+        ph = -.35 + (math.pi + .55) * j / (rows - 1); p, q = at(ph), at(ph + .05); core = bend(n, *ring(math.pi / 2), 0 * np.zeros(N) - .0)
+        pos.append(p); along.append(q - p); front.append(p - core); cols.append([paint[pattern[j][i % 8]] for i in range(N)])
+    # The front of the sweater, under the mouth
+    nx = 34
+    for j, row in enumerate(['RRWRRRWR', 'GWGWGWGW', 'WWGWWWGW']):
+        z = -H0 + .045 + .066 * (j + 1); half = .80 - .04 * j
+        for i in range(nx):
+            x = -half + 2 * half * i / (nx - 1); p = bend(n, x, z, -.155); pos.append([p]); along.append([bend(n, x, z + .02, -.155) - p]); front.append([p - bend(n, x, z, 0)]); cols.append([paint[row[i % 8]]])
+    knit(np.concatenate(pos), np.concatenate(along), np.concatenate(front), .088, .078, np.concatenate([np.asarray(c, float) for c in cols]))
+    # Fairy lights on a green wire
+    M = 26; x, z = rim(.045, M * 4); wire = mat('wire', (.01, .10, .02), .4)
+    pts = [Vector(bend(n, x[i], z[i], -.19 - .02 * math.sin(i * math.pi / 2)).tolist()) for i in range(M * 4)]; tube(pts + [pts[0]], .012, wire)
+    glow = [mat(f'bulb{k}', c, .15, Emission_Strength=.0 if k % 2 else 3.2, Emission_Color=(*c, 1), Coat_Weight=1.0) for k, c in enumerate([(1, .42, .0), (.0, .10, 1), (1, .0, .10), (.0, .60, .03)])]
+    for i in range(M):
+        p = pts[i * 4]; out_ = (p - P(0, 0, -.1)).normalized(); tilt = math.atan2(out_.x, out_.z); q = p + Vector((out_.x * .06, -.035, out_.z * .06))
+        ball(p + Vector((out_.x * .012, -.02, out_.z * .012)), (.030, .030, .034), wire, (0, tilt, 0)); ball(q, (.050, .050, .076), glow[i % 4], (0, tilt, 0))
+    # A hat that is too small
+    wool, fluff = mat('hat', RED, .95, Sheen_Weight=.6), mat('fluff', WHITE, .95, Sheen_Weight=.6)
+    base = P(.50, H0 + .10, -.02); lean = {'calm': .34, 'worried': .55, 'panic': .12}[n]; R0, tall, vv, ff, K, S = .27, .62, [], [], 24, 28
+    for i in range(K + 1):
+        t = i / K; bendx = lean * t + .34 * max(0, t - .45)**1.4; up = tall * t - .55 * max(0, t - .6)**1.7 * (n != 'panic')
+        for k in range(S):
+            a = 2 * math.pi * k / S; r = R0 * (1 - t)**.8 + .035; vv.append(tuple(base + Vector((bendx + r * math.cos(a), r * math.sin(a) * .8, up))))
+    for i in range(K):
+        for k in range(S): ff.append((i * S + k, i * S + (k + 1) % S, (i + 1) * S + (k + 1) % S, (i + 1) * S + k))
+    mesh('hat', vv, ff, wool); tip = base + Vector((lean + .34 * .55**1.4, 0, tall - .55 * .4**1.7 * (n != 'panic'))); rng = np.random.default_rng(3)
+    for k in range(26):
+        a = 2 * math.pi * k / 26; ball(base + Vector((.29 * math.cos(a), .235 * math.sin(a), rng.uniform(-.012, .012))), (.062, .062, .068), fluff)
+    for q in rng.normal(size=(34, 3)): ball(tip + Vector((q / np.linalg.norm(q) * .065).tolist()), (.045, .045, .045), fluff)
+
 def area(loc, power, sz, color, target=(0, 0, 1.4)):
     l = bpy.data.lights.new('a', 'AREA'); l.energy = power; l.size = sz; l.color = color
     o = bpy.data.objects.new('a', l); o.location = loc; o.rotation_euler = (Vector(target) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler(); bpy.context.collection.objects.link(o)
@@ -135,9 +208,10 @@ def area(loc, power, sz, color, target=(0, 0, 1.4)):
 for mood in moods:
     bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete()
     build(mood)
+    if '--bare' not in sys.argv: dress(mood)
     area((-3.2, -4.2, 5.0), 420, 2.2, (1, .93, .82)); area((4.2, -3.6, 2.2), 120, 3.0, (.80, .88, 1)); area((2.4, 3.6, 4.2), 520, 1.6, (1, .80, .55)); area((-3, 3, 2.5), 260, 1.6, (.7, .82, 1))
-    cd = bpy.data.cameras.new('c'); cd.lens = 94; cam = bpy.data.objects.new('c', cd); cam.location = (-1.9, -8.6, 2.35)
-    cam.rotation_euler = (Vector((0, 0, 1.22)) - cam.location).to_track_quat('-Z', 'Y').to_euler(); bpy.context.collection.objects.link(cam)
+    cd = bpy.data.cameras.new('c'); cd.lens = 88; cam = bpy.data.objects.new('c', cd); cam.location = (-1.9, -8.6, 2.35)
+    cam.rotation_euler = (Vector((0.05, 0, 1.36)) - cam.location).to_track_quat('-Z', 'Y').to_euler(); bpy.context.collection.objects.link(cam)
     s = bpy.context.scene; s.camera = cam; s.render.engine = 'CYCLES'; s.cycles.samples = samples; s.cycles.use_denoising = True
     pr = bpy.context.preferences.addons['cycles'].preferences
     for t in ('OPTIX', 'CUDA'):
@@ -154,4 +228,10 @@ for mood in moods:
     s.view_settings.view_transform = 'AgX'; s.view_settings.look = 'AgX - Medium High Contrast'; s.view_settings.exposure = .25
     s.render.image_settings.file_format = 'PNG'; s.render.image_settings.color_mode = 'RGBA'
     s.render.filepath = os.path.join(os.path.abspath(out), f'matt-{mood}.png'); bpy.ops.render.render(write_still=True)
+    # The same picture with the other bulbs lit, so the lights on the sweater can blink.
+    for k in range(4):
+        for m in bpy.data.materials:
+            if m.name.startswith(f'bulb{k}') and m.users:
+                b = next(q for q in m.node_tree.nodes if q.type == 'BSDF_PRINCIPLED'); b.inputs['Emission Strength'].default_value = 3.2 if k % 2 else .0
+    s.render.filepath = os.path.join(os.path.abspath(out), f'matt-{mood}-2.png'); bpy.ops.render.render(write_still=True)
     print('RENDERED', mood, flush=True)
