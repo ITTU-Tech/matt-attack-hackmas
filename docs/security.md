@@ -23,6 +23,8 @@ Internet addresses are counted in memory for the day and never saved.
 
 `npm test` covers limits, other visitors, other sites, wrong files, path tricks and two requests at once. A search for keys through every file and every saved version found none, and `npm audit` found no known problems in the packages.
 
+Telegram was tried once for real, on 1 January 2027 with one chat: linking, a warning Matt sent by himself, and a question answered with the saved photo. The other cases, such as a blocked chat or an old code, are tested with a pretend Telegram.
+
 ## Known limits
 
 - Photos of what Matt finds stay on the Sprite until you press "Delete all my photos". There is no automatic clean-up yet.
@@ -33,8 +35,6 @@ Internet addresses are counted in memory for the day and never saved.
 - Matt keeps your Telegram chat number and leaving time until you send `/stop` or press "Delete all my photos".
 
 ## Not tested
-
-- Messages through the real Telegram connector (so far tested with a pretend Telegram).
 
 - The per-address limit against real visitors on the public address.
 - Heavy traffic, and an outside security review.
