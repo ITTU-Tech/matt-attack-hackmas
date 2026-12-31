@@ -77,3 +77,24 @@ test('two frames at once: the second waits its turn', async (t) => {
   open();
   assert.equal((await first).status, 200);
 });
+test('hotel: panic, tap, go, and the home check is still remembered', async (t) => {
+  const things = [{ item: 'things', state: 'unsafe', note: 'n', things: ['shoes'] }];
+  const script = [see('stove', 'safe'), see('stove', 'safe'), [...things, ...see('light', 'unsafe')], see('ac', 'safe'), see('ac', 'safe')];
+  const modes = [];
+  const { app, call } = await start(async (_, mode) => { modes.push(mode); return script.shift(); });
+  t.after(() => app.close());
+  const home = (await call('POST', '/api/trips')).json.trip.id;
+  for (let i = 0; i < 2; i++) await call('POST', `/api/trips/${home}/frame`, JPEG);
+  assert.equal((await call('POST', '/api/trips?mode=castle')).status, 400);
+  const id = (await call('POST', '/api/trips?mode=hotel')).json.trip.id;
+  for (let i = 0; i < 3; i++) await call('POST', `/api/trips/${id}/frame`, JPEG);
+  assert.deepEqual(modes, ['home', 'home', 'hotel', 'hotel', 'hotel']);
+  assert.deepEqual((await call('POST', `/api/trips/${id}/finish`)).json.verdict.unsafe, ['light', 'things']);
+  assert.equal((await call('POST', `/api/trips/${id}/done/dragon`)).status, 404);
+  for (const k of ['light', 'shoes']) assert.equal((await call('POST', `/api/trips/${id}/done/${k}`)).status, 200);
+  assert.equal((await call('POST', `/api/trips/${id}/finish`)).json.verdict.go, true);
+  const a = (await call('GET', '/api/ask?q=my+shoes')).json;
+  assert.equal(a.kind, 'packed');
+  assert.equal((await call('GET', `/api/trips/${id}/photo/${a.photo}`)).status, 200);
+  assert.equal((await call('GET', '/api/ask?q=stove')).json.kind, 'yes');
+});

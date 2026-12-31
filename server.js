@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ITEMS, newTrip, applySightings, verdict, finishTrip, answer } from './lib/rules.js';
+import { ITEMS, MODES, newTrip, applySightings, markDone, verdict, finishTrip, findItem, answer } from './lib/rules.js';
 import { createStore } from './lib/store.js';
 import { pickVision } from './lib/vision.js';
 
@@ -49,15 +49,18 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
     const [, , what, id, action, file] = url.pathname.split('/');
     const route = `${req.method} ${what ?? ''}${id ? '/:id' : ''}${action ? '/' + action : ''}`;
 
-    if (route === 'GET items') return send(200, ITEMS);
+    if (route === 'GET items') return send(200, { items: ITEMS, modes: MODES });
     if (route === 'GET latest') return send(200, { trip: await store.latest(home) });
     if (route === 'GET ask') return send(200, await (async () => {
-      const trip = await store.latest(home);
-      return { ...answer(trip, (url.searchParams.get('q') ?? '').slice(0, 300)), trip: trip?.id ?? null };
+      const about = findItem((url.searchParams.get('q') ?? '').slice(0, 300));
+      const trip = about.item ? await store.latest(home, about.item) : null;
+      return { ...answer(trip, about), trip: trip?.id ?? null };
     })());
     if (route === 'DELETE home') { await store.forget(home); return send(200, { ok: true }); }
     if (route === 'POST trips') {
-      const trip = newTrip(randomUUID(), now());
+      const mode = url.searchParams.get('mode') ?? 'home';
+      if (!Object.hasOwn(MODES, mode)) throw new HttpError(400, 'No such check.');
+      const trip = newTrip(randomUUID(), now(), mode);
       await store.save(home, trip);
       return send(201, { trip });
     }
@@ -68,7 +71,7 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
       res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
       return res.end(jpeg);
     }
-    if (route === 'POST trips/:id/frame' || route === 'POST trips/:id/finish') {
+    if (['frame', 'finish', 'done'].includes(action) && req.method === 'POST') {
       if (busy.has(id)) throw new HttpError(409, 'Matt is still looking at the last frame.');
       busy.add(id);
       try {
@@ -80,13 +83,18 @@ export function createApp({ vision, store, now = Date.now, maxFrames = 150, maxD
           if (v.go) { finishTrip(trip, now()); await store.save(home, trip); }
           return send(200, { trip, verdict: v });
         }
+        if (action === 'done') {
+          if (!markDone(trip, file ?? '', now())) throw new HttpError(404, 'Nothing to tick off.');
+          await store.save(home, trip);
+          return send(200, { trip, verdict: verdict(trip) });
+        }
         const jpeg = await body(req, MAX_JPEG);
         if (jpeg.length < 100 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new HttpError(415, 'That is not a JPEG picture.');
         if (trip.frames >= maxFrames) throw new HttpError(429, 'This check is too long. Start a new one.');
         spend();
         const at = now();
         let sightings;
-        try { sightings = await vision(jpeg); } catch (e) {
+        try { sightings = await vision(jpeg, trip.mode); } catch (e) {
           console.error('vision failed:', e.message);
           throw new HttpError(502, 'Matt could not see that one. Hold still and keep going.');
         }

@@ -15,8 +15,10 @@ import { createApp } from './server.js'; import { createStore } from './lib/stor
 const s=(item,state)=>[{item,state,note:'test'}];
 const full=[s('stove','safe'),s('stove','safe'),s('iron','unsafe'),s('iron','safe'),s('iron','safe'),s('door','safe'),s('door','safe')];
 const late=[s('window','safe'),s('window','safe')];
+const hotel=[[...s('light','unsafe'),{item:'things',state:'unsafe',note:'t',things:['shoes','passport']}],s('ac','safe'),s('ac','safe')];
 let q=[...full], windowOk=false; 
-const app=createApp({store:createStore(process.argv[1]),vision:async()=>{await new Promise(r=>setTimeout(r,250));
+const app=createApp({store:createStore(process.argv[1]),vision:async(_,mode)=>{await new Promise(r=>setTimeout(r,250));
+ if(mode==='hotel') return hotel.shift()??[];
  if(q.length) return q.shift(); if(windowOk&&late.length) return late.shift(); return [];}});
 process.stdin.on('data',()=>{windowOk=true});
 app.listen(8123,'127.0.0.1',()=>console.log('up'));
@@ -54,7 +56,17 @@ try:
         pg.set_input_files("#file", str(mp4)); pg.wait_for_selector("body[data-screen=walk]")
         pg.wait_for_selector("#says:has-text('skipped')", timeout=30000)
         check("a video file is walked to the end", True)
-        pg.click("#stop"); pg.set_viewport_size({"width": 1280, "height": 720}); pg.wait_for_timeout(200); pg.screenshot(path=shots / "5-desktop.png")
+        pg.click("#stop"); pg.click("#modes label:has-text('Hotel')"); pg.screenshot(path=shots / "6-hotel-home.png")
+        check("hotel mode changes the button", pg.inner_text("#start") == "Check my room")
+        pg.click("#start"); pg.wait_for_selector("#alarm.on", timeout=15000); said = pg.inner_text("#says"); pg.screenshot(path=shots / "7-hotel-panic.png")
+        check("names what you forgot: " + said, "lights are still on" in said and "Your shoes! Your passport!" in said)
+        pg.wait_for_selector("li[data-item=ac].ok", timeout=15000); pg.wait_for_selector("#alarm.on", state="detached", timeout=8000); pg.screenshot(path=shots / "8-hotel-walk.png")
+        pg.click("#leave"); pg.wait_for_selector("#says:has-text('Not yet!')", timeout=8000); check("hotel leave is stopped: " + pg.inner_text("#says"), "the lights, your shoes and your passport" in pg.inner_text("#says"))
+        for t in ("I turned the lights off", "I packed my shoes", "I packed my passport"):
+            pg.click(f"#todo button:has-text('{t}')"); pg.wait_for_selector(f"#todo button:has-text('{t}')", state="detached", timeout=8000)
+        pg.click("#leave"); pg.wait_for_selector("body[data-screen=home]", timeout=8000); check("hotel lets me go after the taps", "Go!" in pg.inner_text("#reply"))
+        pg.fill("#q", "did I pack my shoes?"); pg.keyboard.press("Enter"); pg.wait_for_selector("#reply:has-text('You told me you packed your shoes')", timeout=8000); check("remembers the shoes", True)
+        pg.set_viewport_size({"width": 1280, "height": 720}); pg.wait_for_timeout(200); pg.screenshot(path=shots / "5-desktop.png")
         pg.set_viewport_size({"width": 320, "height": 568}); check("no sideways scroll at 320px", pg.evaluate("document.documentElement.scrollWidth") <= 320)
         check("no console errors " + str(errs), not errs)
         # Closing Chromium can hang on the fake camera file, so leave without waiting for it.

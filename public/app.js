@@ -5,6 +5,17 @@ for (const el of document.querySelectorAll('[data-face]')) {
 
 const WORD = { unseen: 'not seen', checking: 'looking', unsure: 'closer', unsafe: 'fix it', ok: 'fine' };
 let ITEMS = {};
+let mode = 'home';
+const TEXT = {
+  home: { lead: "Show Matt your stove, iron, window and door before you leave. He panics, so you don't have to.", start: 'Check my home', hint: 'Did I turn off the stove?' },
+  hotel: { lead: "Show Matt your room before you check out. He spots the shoes, the charger and the lights you forgot.", start: 'Check my room', hint: 'Did I pack my shoes?' },
+};
+const THING = { papers: 'papers', other: 'stuff' };
+const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
+const yoursEach = (kinds) => kinds.map((k) => `your ${THING[k] ?? k}`);
+const yours = (kinds) => list(yoursEach(kinds));
+const shout = (kinds) => kinds.map((k) => `Your ${THING[k] ?? k}!`).join(' ');
+const stillOut = (trip) => Object.entries(trip.items.things?.found ?? {}).filter(([, f]) => !f.packedAt).map(([k]) => k);
 let run = null; // the walk in progress
 
 async function api(method, path, body) {
@@ -25,7 +36,8 @@ function say(text, aloud = true) {
 }
 function show(name) { document.body.dataset.screen = name; }
 function drawItems(trip) {
-  $('items').replaceChildren(...Object.entries(ITEMS).map(([k, i]) => {
+  $('items').replaceChildren(...Object.keys(trip.items).map((k) => {
+    const i = ITEMS[k];
     const li = document.createElement('li');
     const s = trip.items[k].status;
     li.className = s;
@@ -33,31 +45,58 @@ function drawItems(trip) {
     li.append(i.label, Object.assign(document.createElement('small'), { textContent: s === 'ok' ? i.ok : WORD[s] }));
     return li;
   }));
+  const tap = (key, text) => Object.assign(document.createElement('button'), { textContent: text, onclick: () => done(key) });
+  $('todo').replaceChildren(
+    ...(trip.items.light?.status === 'unsafe' ? [tap('light', ITEMS.light.done)] : []),
+    ...stillOut(trip).map((k) => tap(k, `I packed my ${THING[k] ?? k}`)),
+  );
 }
 function restMood(trip) {
   const st = Object.values(trip.items).map((i) => i.status);
   mood(st.includes('unsafe') ? 'worried' : st.every((s) => s === 'ok') ? 'calm' : 'worried');
 }
-function alarm() {
+let alarmTimer;
+function alarm(what = '') {
+  clearTimeout(alarmTimer);
+  $('what').textContent = what;
   $('alarm').classList.add('on');
   mood('panic');
   navigator.vibrate?.([200, 80, 200]);
-  setTimeout(() => { $('alarm').classList.remove('on'); if (run) restMood(run.trip); }, 1100);
+  alarmTimer = setTimeout(() => { $('alarm').classList.remove('on'); if (run) restMood(run.trip); }, what.length > 30 ? 2200 : 1400);
 }
 function next(trip) {
-  const k = Object.keys(ITEMS).find((k) => trip.items[k].status !== 'ok');
-  return k ? ITEMS[k].ask : "That's everything. You can go.";
+  const open = (...st) => Object.keys(trip.items).find((k) => st.includes(trip.items[k].status));
+  const k = open('unseen', 'unsure', 'checking') ?? open('unsafe');
+  return k ? (trip.items[k].status === 'unsafe' && ITEMS[k].fix) || ITEMS[k].ask : "That's everything. You can go.";
 }
 function react(res) {
   run.trip = res.trip;
   drawItems(res.trip);
   const pick = (t) => res.events.find((e) => e.type === t);
   let e;
-  if ((e = pick('panic'))) { alarm(); return say(`Wait! ${ITEMS[e.item].panic}`); }
+  const bad = res.events.filter((e) => e.type === 'panic').map((e) => (e.kinds ? shout(e.kinds) : ITEMS[e.item].panic));
+  if (bad.length) { alarm(bad.join(' ')); return say(`Wait! ${bad.join(' ')}`); }
   restMood(res.trip);
   if ((e = pick('fixed'))) return say(`Phew. ${ITEMS[e.item].label} fixed. ${next(res.trip)}`);
   if ((e = pick('ok'))) return say(`${ITEMS[e.item].label}: ${ITEMS[e.item].ok}. ${next(res.trip)}`);
   if ((e = pick('closer'))) return say(`I can't tell. Show me the ${ITEMS[e.item].label.toLowerCase()} closer.`);
+}
+
+// Your word that a lamp is off or a thing is packed. Waits for the look in progress, which was taken before the tap.
+async function done(key) {
+  const me = run;
+  if (!me || me.leaving) return;
+  me.leaving = true;
+  for (const b of $('todo').children) b.disabled = true;
+  try {
+    await me.pending?.catch(() => {});
+    if (run !== me) return;
+    const { trip } = await api('POST', `trips/${me.trip.id}/done/${key}`);
+    if (run !== me) return;
+    me.trip = trip;
+    restMood(trip);
+    say(`Phew. ${next(trip)}`);
+  } catch (e) { say(e.message, false); } finally { me.leaving = false; if (run === me) drawItems(me.trip); }
 }
 
 // Blurred or dark frames are not worth an AI call.
@@ -122,7 +161,7 @@ async function begin(openSource) {
   const me = { poor: 0 };
   try {
     me.close = await openSource(v, me);
-    me.trip = (await api('POST', 'trips')).trip;
+    me.trip = (await api('POST', `trips?mode=${mode}`)).trip;
   } catch (e) {
     me.close?.();
     $('homeError').textContent = e.name === 'NotAllowedError' ? 'Matt needs the camera. Allow it in your browser, then try again.'
@@ -159,6 +198,8 @@ const fromFile = (file) => async (v, me) => {
 function end() {
   const me = run;
   run = null;
+  clearTimeout(alarmTimer);
+  $('alarm').classList.remove('on');
   me?.close?.();
   me?.lock?.release?.();
   show('home');
@@ -166,7 +207,7 @@ function end() {
 }
 async function leave() {
   const me = run;
-  if (!me) return;
+  if (!me || me.leaving) return;
   me.leaving = true;
   $('leave').disabled = true;
   try {
@@ -175,16 +216,16 @@ async function leave() {
     if (run !== me) return;
     me.trip = trip;
     drawItems(trip);
-    const names = (ks) => ks.map((k) => ITEMS[k].label.toLowerCase()).join(' and the ');
+    const names = (ks) => list(ks.flatMap((k) => (k !== 'things' ? `the ${ITEMS[k].label === 'AC' ? 'AC' : ITEMS[k].label.toLowerCase()}` : ks === v.unsafe ? yoursEach(stillOut(trip)) : 'the bed, desk and floor')));
     if (v.go) {
       end();
       mood('calm');
       say('Phew. Go. I will remember for you.');
       $('reply').textContent = 'Phew. Everything you showed me looked fine. Go!';
     } else {
-      alarm();
-      say(v.unsafe.length ? `Not yet! Fix the ${names(v.unsafe)} and show me again.`
-        : v.skipped.length ? `Wait! You skipped the ${names(v.skipped)}.` : `Wait! I need a better look at the ${names(v.unclear)}.`);
+      alarm(v.unsafe.includes('things') ? shout(stillOut(trip)) : '');
+      say(v.unsafe.length ? (trip.mode === 'hotel' ? `Not yet! Look after ${names(v.unsafe)}.` : `Not yet! Fix ${names(v.unsafe)} and show me again.`)
+        : v.skipped.length ? `Wait! You skipped ${names(v.skipped)}.` : `Wait! I need a better look at ${names(v.unclear)}.`);
     }
   } catch (e) { say(e.message, false); } finally { me.leaving = false; $('leave').disabled = false; }
 }
@@ -193,6 +234,16 @@ async function refresh() {
 }
 const when = (ms) => new Date(ms).toLocaleString([], { weekday: 'long', hour: '2-digit', minute: '2-digit' });
 
+function setMode(m) {
+  mode = TEXT[m] ? m : 'home';
+  document.querySelector(`#modes [value=${mode}]`).checked = true;
+  $('lead').textContent = TEXT[mode].lead;
+  $('start').textContent = TEXT[mode].start;
+  $('q').placeholder = TEXT[mode].hint;
+  try { localStorage.setItem('mode', mode); } catch { /* private window */ }
+}
+$('modes').onchange = (e) => setMode(e.target.value);
+try { setMode(localStorage.getItem('mode')); } catch { setMode('home'); }
 $('start').onclick = () => begin(camera);
 $('file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) begin(fromFile(f)); };
 $('stop').onclick = () => { window.speechSynthesis?.cancel(); end(); mood('calm'); };
@@ -204,17 +255,23 @@ $('askForm').onsubmit = async (e) => {
   try {
     const a = await api('GET', 'ask?q=' + encodeURIComponent(q));
     const i = ITEMS[a.item];
-    const name = i?.label.toLowerCase();
+    const name = i?.label === 'AC' ? 'AC' : i?.label.toLowerCase();
+    const it = a.thing ? `your ${THING[a.thing] ?? a.thing}` : name;
+    const was = a.item === 'light' ? 'were' : 'was';
     const text = {
-      yes: () => `Yes. The ${name} was ${i.ok} when you showed me on ${when(a.seenAt)}.`,
+      yes: () => `Yes. ${a.item === 'things' ? 'I saw nothing left behind' : `The ${name} ${was} ${i.ok}`} when you showed me on ${when(a.seenAt)}.`,
       no: () => `No! ${i.panic} That's the last thing I saw, on ${when(a.seenAt)}.`,
-      notseen: () => `You never showed me the ${name}.`,
+      left: () => `Not that I know. I saw ${yours(a.things)} still out on ${when(a.seenAt)}.`,
+      packed: () => `You told me you packed ${it} on ${when(a.seenAt)}.`,
+      nothere: () => `I didn't see ${it} in what you showed me.`,
+      told: () => (a.item === 'light' ? `You told me the lights were off on ${when(a.seenAt)}.` : `You told me everything was packed on ${when(a.seenAt)}.`),
+      notseen: () => (a.item === 'things' ? 'You never showed me the bed, the desk or the floor.' : `You never showed me the ${name}.`),
       unclear: () => `I never got a clear look at the ${name}.`,
-      notrip: () => "You haven't shown me your home yet.",
-      unknown: () => 'I only watch the stove, iron, window and door.',
+      notrip: () => "You haven't shown me that yet.",
+      unknown: () => 'I only know what I check: stove, iron, window and door at home, and AC, lights and your things in a hotel.',
     }[a.kind]();
     $('reply').replaceChildren(text);
-    if (a.photo) $('reply').append(Object.assign(new Image(), { src: `/api/trips/${a.trip}/photo/${a.photo}`, alt: `Your photo of the ${name}` }));
+    if (a.photo) $('reply').append(Object.assign(new Image(), { src: `/api/trips/${a.trip}/photo/${a.photo}`, alt: `Your photo of ${a.thing ? it : `the ${name}`}` }));
     mood(a.kind === 'yes' ? 'calm' : 'worried');
   } catch (err) { $('reply').textContent = err.message; }
 };
@@ -222,4 +279,4 @@ $('forget').onclick = async () => {
   if (!confirm('Delete every check and photo Matt has saved? This cannot be undone.')) return;
   try { await api('DELETE', 'home'); $('reply').textContent = ''; refresh(); } catch (e) { $('reply').textContent = e.message; }
 };
-try { ITEMS = await api('GET', 'items'); refresh(); } catch (e) { $('homeError').textContent = e.message; }
+try { ITEMS = (await api('GET', 'items')).items; refresh(); } catch (e) { $('homeError').textContent = e.message; }

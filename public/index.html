@@ -5,14 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2b1d12">
 <title>Matt Attack</title>
-<link rel="icon" href="matt.svg">
+<link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-screen="home" data-mood="calm">
 <main id="home" class="screen">
   <div class="face hero" data-face></div>
   <h1>Matt Attack</h1>
-  <p class="lead">Show Matt your stove, iron, window and door before you leave. He panics, so you don't have to.</p>
+  <fieldset id="modes">
+    <legend class="sr">What are you leaving?</legend>
+    <label><input type="radio" name="mode" value="home" checked>Home</label>
+    <label><input type="radio" name="mode" value="hotel">Hotel</label>
+  </fieldset>
+  <p id="lead" class="lead">Show Matt your stove, iron, window and door before you leave. He panics, so you don't have to.</p>
   <button id="start" class="main">Check my home</button>
   <label class="link">Use a video instead<input id="file" type="file" accept="video/*"></label>
   <p id="homeError" class="error" role="alert"></p>
@@ -25,16 +30,17 @@
     <div id="reply" aria-live="polite"></div>
     <button id="forget" class="link">Delete all my photos</button>
   </section>
-  <p class="small">Frames go to an AI model to be checked. One photo of each item is kept so Matt can remember it. He can make mistakes, so look for yourself too.</p>
+  <p class="small">Frames go to an AI model to be checked. Photos of what he finds are kept so he can remember. He can make mistakes, so look for yourself too.</p>
 </main>
 
 <main id="walk" class="screen">
   <video id="cam" playsinline muted></video>
   <ul id="items" aria-label="Things to check"></ul>
-  <div id="alarm" aria-hidden="true"><div><img src="matt-panic.webp" alt=""><b>MATT ATTACK!</b></div></div>
+  <div id="alarm" aria-hidden="true"><div><img src="matt-panic.webp" alt=""><b>MATT ATTACK!</b><span id="what"></span></div></div>
   <div class="floor">
     <div class="face" data-face></div>
     <p id="says" role="status"></p>
+    <div id="todo"></div>
     <div class="row"><button id="stop" class="plain">Stop</button><button id="leave" class="main">I'm leaving</button></div>
   </div>
 </main>
