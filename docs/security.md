@@ -22,7 +22,7 @@ Internet addresses are counted in memory for the day and never saved.
 
 ## Known limits
 
-- Photos of what Matt finds stay on the Sprite until you press "Forget everything". There is no automatic clean-up yet.
+- Photos of what Matt finds stay on the Sprite until you press "Delete all my photos". There is no automatic clean-up yet.
 - People behind one shared address share its limit, and the per-address count starts again when the app restarts. The 300 a day does not.
 - Someone with many addresses can still use up the day. That costs at most 300 pictures, and Matt is closed until the next day (UTC).
 - Matt can be wrong. He never says a home is safe or a door is locked.
