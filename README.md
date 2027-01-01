@@ -6,15 +6,24 @@ Matt panics, so you don't have to. A nervous doormat checks your home through yo
 
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/). The sweater is on purpose.
 
+## Matt lives on a Fly.io Sprite
+
+One [Sprite](https://docs.fly.io/sprites/index.md) is the whole home. There is no database and no second server.
+
+| What the Sprite does | What it means for Matt |
+|---|---|
+| Sleeps when nobody needs it | Matt naps between checks, and wakes when you open the page |
+| Wakes itself with an automation, every 5 minutes | Matt can message you first when you forget the check |
+| Keeps its disk while it sleeps | Your last check and its photos are still there: "Did I turn off the stove?" |
+| Connectors hold the secrets | The AI key and the Telegram token never enter the Sprite |
+
 ## Run it
 
     npm install
     ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
     npm start        # http://localhost:8080
 
-## On a Fly.io Sprite
-
-Matt lives on one [Sprite](https://docs.fly.io/sprites/index.md): it sleeps when nobody needs Matt, and its disk is the memory.
+## Set up your own Sprite
 
 - **Claude connector:** set `ANTHROPIC_BASE_URL` to its gateway URL and `ANTHROPIC_API_KEY=sprites`, a placeholder. The real key never enters the Sprite.
 - **Telegram connector (optional):** a Custom API connector with base URL `https://api.telegram.org`, the token in the URL path as `/bot{token}`. Set `MATT_TELEGRAM` to its gateway URL and `MATT_URL` to the page's address. Without it, the page does not offer messages.
