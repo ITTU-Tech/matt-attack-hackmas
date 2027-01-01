@@ -1,6 +1,6 @@
 # Matt Attack
 
-He panics, so you don't have to. Matt is a nervous doormat that checks your home through your phone camera before you leave, stops you when something is wrong or skipped, and remembers it for later: "Did I turn off the stove?"
+Matt panics, so you don't have to. A nervous doormat checks your home through your phone camera before you leave, stops you when something is wrong or skipped, and remembers it for later: "Did I turn off the stove?"
 
 <img src="docs/matt.png" width="300" alt="Matt, a doormat in an ugly Christmas sweater with fairy lights and a hat that is too small">
 
@@ -14,7 +14,7 @@ Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/). The sweater is on pur
 
 ## On a Fly.io Sprite
 
-Matt lives on one [Sprite](https://docs.fly.io/sprites/index.md): it sleeps when nobody needs him, and its disk is his memory.
+Matt lives on one [Sprite](https://docs.fly.io/sprites/index.md): it sleeps when nobody needs Matt, and its disk is the memory.
 
 - **Claude connector:** set `ANTHROPIC_BASE_URL` to its gateway URL and `ANTHROPIC_API_KEY=sprites`, a placeholder. The real key never enters the Sprite.
 - **Telegram connector (optional):** a Custom API connector with base URL `https://api.telegram.org`, the token in the URL path as `/bot{token}`. Set `MATT_TELEGRAM` to its gateway URL and `MATT_URL` to the page's address. Without it, the page does not offer messages.
@@ -38,12 +38,12 @@ Matt lives on one [Sprite](https://docs.fly.io/sprites/index.md): it sleeps when
 
 The AI only reports what is in each picture. Plain code decides: one unsafe look raises the alarm, two clear looks are needed to pass, with at most one unclear look between them, an unclear look never clears a problem, and a skipped item stops you until you say "No iron here" or "Leave anyway". Then the record says exactly what was not checked. Matt never says a home is safe or a door is locked.
 
-In a hotel, lights and forgotten things are cleared only by your tap: one dark lamp says nothing about the others. Matt saves that as your word ("You told me you packed your shoes"), not as something he saw. Once you say a kind of thing is packed, he does not warn about that kind again in the same check.
+In a hotel, lights and forgotten things are cleared only by your tap: one dark lamp says nothing about the others. Matt saves that as your word ("You told me you packed your shoes"), not as something Matt saw. Once you say a kind of thing is packed, Matt does not warn about that kind again in the same check.
 
 Answers come from the saved record, in fixed sentences. Matt says "The door was shut. I can't tell if it was locked."
 
-## He worries on his own
+## Matt worries without being asked
 
-Tell Matt when you leave. If your check is not done 15 minutes before that, he messages you on Telegram. If the time has passed and there is still no check, he panics. You can ask him there too: "Did I turn off the stove?" and he answers with the photo. Nobody types a phone number: you open the chat with a one-time code, and `/stop` ends it.
+Tell Matt when you leave. If your check is not done 15 minutes before that, Matt messages you on Telegram. If the time has passed and there is still no check, Matt panics. You can ask there too: "Did I turn off the stove?" and Matt answers with the photo. Nobody types a phone number: you open the chat with a one-time code, and `/stop` ends it.
 
 What was checked, and what was not: [docs/security.md](docs/security.md).

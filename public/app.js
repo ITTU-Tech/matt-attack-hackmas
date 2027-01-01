@@ -10,8 +10,8 @@ const WORD = { unseen: 'not seen', checking: 'looking', unsure: 'show again', un
 let ITEMS = {};
 let mode = 'home';
 const TEXT = {
-  home: { lead: "Show Matt your stove, iron, window and door before you leave. He panics, so you don't have to.", start: 'Check my home', hint: 'Did I turn off the stove?' },
-  hotel: { lead: "Show Matt your room before you check out. He spots the shoes, the charger and the lights you forgot.", start: 'Check my room', hint: 'Did I pack my shoes?' },
+  home: { lead: "Show Matt your stove, iron, window and door before you leave. Matt panics, so you don't have to.", start: 'Check my home', hint: 'Did I turn off the stove?' },
+  hotel: { lead: "Show Matt your room before you check out. Matt spots the shoes, the charger and the lights you forgot.", start: 'Check my room', hint: 'Did I pack my shoes?' },
 };
 const THING = { other: 'stuff' };
 const list = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a.at(-1)}` : a[0]);
