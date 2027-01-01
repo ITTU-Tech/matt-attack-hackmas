@@ -25,6 +25,8 @@ Internet addresses are counted in memory for the day and never saved.
 
 Telegram was tried once for real, on 1 January 2027 with one chat: linking, a warning Matt sent first, and a question answered with the saved photo. The other cases, such as a blocked chat or an old code, are tested with a pretend Telegram.
 
+The public page was tried from outside on 1 January 2027: the server's own files and the clock could not be reached, another site could not start a check, and the limit per address held when the visitor faked a new address every time.
+
 ## Known limits
 
 - Photos of what Matt finds stay on the Sprite until you press "Delete all my photos". There is no automatic clean-up yet.
@@ -36,5 +38,4 @@ Telegram was tried once for real, on 1 January 2027 with one chat: linking, a wa
 
 ## Not tested
 
-- The per-address limit against real visitors on the public address.
 - Heavy traffic, and an outside security review.
