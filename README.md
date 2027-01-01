@@ -2,7 +2,7 @@
 
 Matt panics, so you don't have to. A nervous doormat checks your home through your phone camera before you leave, stops you when something is wrong or skipped, and remembers it for later: "Did I turn off the stove?"
 
-**Try it on your phone: [matt-attack-casy5.sprites.app](https://matt-attack-casy5.sprites.app).** Not leaving? Tap "Try a sample room".
+**Judges:** the live page is linked in our entry form. Not leaving? Tap "Try a sample room" there.
 
 <img src="docs/matt.png" width="300" alt="Matt, a doormat in an ugly Christmas sweater with fairy lights and a hat that is too small">
 
